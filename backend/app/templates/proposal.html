@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <title>{{ title }}</title>
+  <style>
+    @page { size: A4; margin: 18mm; @bottom-right { content: counter(page); color: #64748b; font-size: 9pt } }
+    body { font: 10.5pt "DejaVu Sans", sans-serif; color: #192946; line-height: 1.45; }
+    header { background: #193766; color: #fff; padding: 8mm; border-radius: 4mm; }
+    h1 { font-size: 23pt; margin: 3mm 0; line-height: 1.17; }
+    h2 { font-size: 15pt; margin: 5mm 0 2mm; }
+    p { margin: 2mm 0; }
+    table { width: 100%; margin-top: 3mm; border-collapse: collapse; }
+    th, td { padding: 2mm 3mm; border-bottom: 1px solid #e1e9f4; text-align: left; }
+    th { width: 37%; color: #526785; font-weight: normal; }
+    .offer { border: 1px solid #dce5f4; border-radius: 3mm; padding: 4mm 5mm; margin-bottom: 3mm; break-inside: avoid; }
+    .offer h3 { margin: 0 0 1mm; }
+    .price { color: #174eae; font-size: 13pt; font-weight: bold; }
+    .muted { color: #526785; font-size: 9pt; }
+    .comment { white-space: pre-wrap; overflow-wrap: anywhere; }
+    footer { border-top: 1px solid #dce5f4; margin: 6mm 0 0; padding-top: 3mm; break-inside: avoid; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>{{ agency.name }} · {{ created_on }}</div>
+    <h1>{{ title }}</h1>
+    <div>Клиент · {{ client }}</div>
+  </header>
+  <h2>Параметры поездки</h2>
+  <table>
+    {% for label, value in trip %}<tr><th>{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}
+  </table>
+  <h2>Варианты отдыха</h2>
+  {% for tour in tours %}
+    <article class="offer">
+      <h3>{{ tour.hotel }} · {{ tour.stars }}★</h3>
+      <p>{{ tour.country }}, {{ tour.resort }} · {{ tour.nights }} ноч. · {{ tour.meal }}</p>
+      <p>{{ tour.description }}</p>
+      <p class="price">{{ money(tour.price) }}</p>
+    </article>
+  {% endfor %}
+  {% if comment %}<h2>Комментарий менеджера</h2><p class="comment">{{ comment }}</p>{% endif %}
+  <footer>
+    <p><strong>{{ manager.name }}</strong> · {{ manager.email }} · {{ agency.phone }}</p>
+    <p class="muted">Демонстрационные туры и цены. Проверка наличия и бронирование не предусмотрены.</p>
+  </footer>
+</body>
+</html>

@@ -35,12 +35,12 @@ export function ErrorState({ retry }: { retry: () => void }) {
   return <div className="load-state" role="alert">Не удалось загрузить данные. <Button variant="outline" onClick={retry}>Повторить</Button></div>
 }
 
-export function Details({ title, subtitle, close, children }: {
-  title: string; subtitle: string; close: () => void; children: ReactNode
+export function Details({ title, subtitle, close, children, wide = false }: {
+  title: string; subtitle: string; close: () => void; children: ReactNode; wide?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { ref.current?.showModal() }, [])
-  return <dialog ref={ref} className="detail-dialog" aria-labelledby="dialog-title" onClose={close}
+  return <dialog ref={ref} className={wide ? "detail-dialog detail-wide" : "detail-dialog"} aria-labelledby="dialog-title" onClose={close}
     onClick={(event) => { if (event.target === event.currentTarget) close() }}>
     <div className="detail-inner">
       <header><div><h2 id="dialog-title">{title}</h2><p>{subtitle}</p></div>

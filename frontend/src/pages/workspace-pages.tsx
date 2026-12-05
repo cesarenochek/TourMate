@@ -1,21 +1,32 @@
 import { useState } from "react"
-import { ArrowRight, Building2, ClipboardList, CreditCard, FileText, MapPin, Search, Star, UserRound } from "lucide-react"
+import { ArrowRight, Building2, ClipboardList, CreditCard, FileText, MapPin, Plus, Search, Star, UserRound } from "lucide-react"
 import { useSearchParams } from "react-router-dom"
 import { Avatar, Blank, Details, PageTitle, QuotaCard, StatusBadge } from "@/components/common"
 import type { Conversation, Profile, Proposal, Tour, TravelRequest, Workspace } from "@/lib/api"
 import { formatNumber, rubles, shortDate } from "@/lib/format"
-import { ConversationDetails } from "./dashboard"
+import { Button } from "@/components/ui/button"
+import { ConversationWorkflow, displayBudget, ImportDialog, ProposalDownload, RequestWorkflow } from "./travel-workflow"
 
 function SearchField({ value, change }: { value: string; change: (value: string) => void }) {
   return <label className="search-field"><Search size={17} /><input type="search" aria-label="Поиск по клиенту или направлению"
     placeholder="Клиент или направление" value={value} onChange={(event) => change(event.target.value)} /></label>
 }
 
+function isTravelRequest(item: Conversation | TravelRequest): item is TravelRequest {
+  return "budget" in item
+}
+
 export function Records({ data, profile, kind }: { data: Workspace; profile: Profile; kind: "conversations" | "requests" }) {
   const isRequests = kind === "requests"
   const [query, setQuery] = useState("")
   const [params, setParams] = useSearchParams()
-  const [open, setOpen] = useState<Conversation | TravelRequest | null>(null)
+  const [importing, setImporting] = useState(false)
+  const open = data[kind].find((item) => String(item.id) === params.get("open"))
+  function close() {
+    const current = new URLSearchParams(params)
+    current.delete("open")
+    setParams(current, { replace: true })
+  }
   const status = params.get("status") ?? ""
   const filtered = data[kind].filter((item) => (!status || item.status === status)
     && `${item.client} ${item.destination}`.toLowerCase().includes(query.trim().toLowerCase()))
@@ -23,7 +34,8 @@ export function Records({ data, profile, kind }: { data: Workspace; profile: Pro
   return <>
     <PageTitle title={isRequests ? "Заявки" : "Диалоги"} summary={isRequests
       ? "Карточки поездок и статус работы с клиентами."
-      : "История обращений клиентов из разных источников."} />
+      : "История обращений клиентов из разных источников."}
+      actions={!isRequests && <Button onClick={() => setImporting(true)}><Plus size={17} />Импортировать переписку</Button>} />
     <section className="surface directory">
       <div className="directory-controls">
         <SearchField value={query} change={setQuery} />
@@ -36,25 +48,36 @@ export function Records({ data, profile, kind }: { data: Workspace; profile: Pro
         <table><thead><tr><th>Клиент</th><th>Направление</th><th>{isRequests ? "Бюджет" : "Источник"}</th>
           {profile.role === "admin" && <th>Менеджер</th>}<th>Статус</th><th>Дата</th></tr></thead>
           <tbody>{filtered.map((item, index) => <tr key={item.id}>
-            <td><button className="table-client" onClick={() => setOpen(item)}>
+            <td><button className="table-client" onClick={() => {
+              const current = new URLSearchParams(params)
+              current.set("open", String(item.id))
+              setParams(current, { replace: true })
+            }}>
               <Avatar name={item.client} tone={index} /><b>{item.client}</b>
             </button></td>
-            <td>{item.destination}</td><td>{"budget" in item ? rubles(Number(item.budget)) : item.source}</td>
+            <td>{item.destination}</td><td>{isTravelRequest(item) ? displayBudget(item.budget, item.currency) : item.source}</td>
             {profile.role === "admin" && <td>{item.owner}</td>}
-            <td><StatusBadge status={item.status} /></td><td>{shortDate(item.date)}</td>
+            <td>{isTravelRequest(item) && item.confirmed === false ? <span className="status status-new"><i />Черновик</span> : <StatusBadge status={item.status} />}</td><td>{shortDate(item.date)}</td>
           </tr>)}</tbody>
         </table>
       </div> : <Blank>Подходящих записей нет.</Blank>}
     </section>
-    {open && ("budget" in open ? <Details title={open.client} subtitle={`Заявка № ${open.id}`} close={() => setOpen(null)}>
-      <dl className="record-fields"><div><dt>Направление</dt><dd>{open.destination}</dd></div>
-        <div><dt>Город вылета</dt><dd>{open.departure}</dd></div>
-        <div><dt>Длительность</dt><dd>{open.duration}</dd></div>
-        <div><dt>Состав</dt><dd>{open.adults} взр. · {open.children} дет.</dd></div>
-        <div><dt>Бюджет</dt><dd>{rubles(open.budget)}</dd></div>
-        <div><dt>Менеджер</dt><dd>{open.owner}</dd></div></dl>
-      <StatusBadge status={open.status} />
-    </Details> : <ConversationDetails conversation={open} close={() => setOpen(null)} />)}
+    {importing && <ImportDialog close={() => setImporting(false)} imported={(id) => {
+      setImporting(false)
+      setParams({ open: id }, { replace: true })
+    }} />}
+    {open && (isTravelRequest(open)
+      ? typeof open.id === "string" ? <RequestWorkflow key={open.id} id={open.id} data={data} close={close} />
+        : <Details title={open.client} subtitle={`Демонстрационная заявка № ${open.id}`} close={close}>
+          <dl className="record-fields"><div><dt>Направление</dt><dd>{open.destination}</dd></div>
+            <div><dt>Город вылета</dt><dd>{open.departure}</dd></div>
+            <div><dt>Длительность</dt><dd>{open.duration}</dd></div>
+            <div><dt>Состав</dt><dd>{open.adults} взр. · {open.children} дет.</dd></div>
+            <div><dt>Бюджет</dt><dd>{displayBudget(open.budget, open.currency)}</dd></div>
+            <div><dt>Менеджер</dt><dd>{open.owner}</dd></div></dl>
+          <StatusBadge status={open.status} />
+        </Details>
+      : <ConversationWorkflow key={open.id} conversation={open} provider={data.ai_provider} close={close} />)}
   </>
 }
 
@@ -109,17 +132,18 @@ export function Proposals({ data }: { data: Workspace }) {
           {data.proposals.map((item) => <tr key={item.id}>
             <td><button className="table-client" onClick={() => setOpen(item)}>
               <span className="stat-icon stat-blue"><FileText size={17} /></span><b>{item.title}</b></button></td>
-            <td>{item.client}</td><td>{rubles(item.price)}</td><td>{shortDate(item.date)}</td>
+            <td>{item.client}</td><td>{item.downloadable ? "от " : ""}{rubles(item.price)}</td><td>{shortDate(item.date)}</td>
           </tr>)}
         </tbody></table>
       </div> : <Blank>{data.quota.plan === "Basic" ? "Генерация КП доступна на тарифах Pro и выше." : "Готовых предложений пока нет."}</Blank>}
     </section>
-    {open && <Details title={open.title} subtitle={`КП № ${open.id} · демонстрационная карточка`} close={() => setOpen(null)}>
+    {open && <Details title={open.title} subtitle={open.downloadable ? "Сохранённое коммерческое предложение" : "Демонстрационная карточка"} close={() => setOpen(null)}>
       <dl className="record-fields"><div><dt>Клиент</dt><dd>{open.client}</dd></div>
-        <div><dt>Стоимость</dt><dd>{rubles(open.price)}</dd></div>
+        <div><dt>Стоимость</dt><dd>{open.downloadable ? "от " : ""}{rubles(open.price)}</dd></div>
         <div><dt>Менеджер</dt><dd>{open.owner}</dd></div>
         <div><dt>Дата</dt><dd>{shortDate(open.date)}</dd></div></dl>
-      <p className="record-note">Создание и скачивание PDF появятся на этапе коммерческих предложений.</p>
+      {open.downloadable ? <ProposalDownload id={String(open.id)} />
+        : <p className="record-note">PDF-история появляется после создания предложения из подтверждённой заявки.</p>}
     </Details>}
   </>
 }

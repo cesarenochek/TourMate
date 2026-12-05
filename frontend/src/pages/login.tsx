@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowRight, Eye, EyeOff } from "lucide-react"
 import { Brand } from "@/components/common"
 import { Button } from "@/components/ui/button"
-import { api, type Profile } from "@/lib/api"
+import { api, ApiError, clearPrivateQueries, json, previewSession, type Profile } from "@/lib/api"
 
 const examplePassword = "TourmateDemo!"
 
@@ -14,10 +14,21 @@ export function Login() {
   const [password, setPassword] = useState("")
   const [revealed, setRevealed] = useState(false)
   const login = useMutation({
-    mutationFn: (credentials: { email: string; password: string }) =>
-      api<Profile>("/login", { method: "POST", body: JSON.stringify(credentials) }),
+    mutationFn: async (credentials: { email: string; password: string }) => {
+      const session = await api<Profile & { preview_token?: string }>("/login", json("POST", credentials))
+      previewSession(session.preview_token ?? null)
+      try {
+        return await api<Profile>("/me")
+      } catch (error) {
+        previewSession(null)
+        if (error instanceof ApiError && error.status === 401) {
+          throw new Error("Браузер заблокировал сессию. Откройте демо в отдельной вкладке и войдите снова.")
+        }
+        throw error
+      }
+    },
     onSuccess: (profile) => {
-      queryClient.removeQueries({ queryKey: ["workspace"] })
+      clearPrivateQueries(queryClient)
       queryClient.setQueryData(["me"], profile)
     },
   })

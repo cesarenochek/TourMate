@@ -4,14 +4,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import User
-
-PLANS = {
-    "Basic": {"price": 4900, "ai": 1100, "pdf": 0},
-    "Pro": {"price": 7900, "ai": 2200, "pdf": 100},
-    "Maximum": {"price": 11900, "ai": 4400, "pdf": 300},
-    "Enterprise": {"price": 14900, "ai": None, "pdf": None},
-}
+from .models import UsagePeriod, User
+from .usage import PLANS, current_month, quota_for
 
 # Вымышленные записи для экранов первого этапа.
 CONVERSATIONS = (
@@ -46,23 +40,20 @@ PROPOSALS = (
 )
 
 
-def quota_for(user: User) -> dict:
-    plan = PLANS[user.plan]
-    ai_used, pdf_used = {1: (32, 4), 2: (0, 0), 3: (17, 0)}.get(user.id, (0, 0))
-    return {"plan": user.plan, "price": plan["price"], "ai_limit": plan["ai"],
-            "pdf_limit": plan["pdf"], "ai_used": ai_used, "pdf_used": pdf_used}
-
-
-def workspace(session: Session, user: User) -> dict:
+def workspace(session: Session, user: User, *, fixtures: bool) -> dict:
     today = datetime.now(ZoneInfo("Europe/Moscow")).date()
-    staff_query = select(User).where(User.agency_id == user.agency_id, User.is_demo.is_(True))
+    staff_query = select(User).where(User.agency_id == user.agency_id)
     if user.role != "admin":
         staff_query = staff_query.where(User.id == user.id)
     staff = {member.id: member for member in session.scalars(staff_query)}
+    usage = {period.user_id: period for period in session.scalars(
+        select(UsagePeriod).where(UsagePeriod.user_id.in_(staff), UsagePeriod.month == current_month())
+    )}
+    demo_staff = {member.id: member for member in staff.values() if member.is_demo} if fixtures else {}
     conversations = {}
     for entry in CONVERSATIONS:
         key, owner, client, destination, source, status, days_ago, message = entry
-        if owner in staff:
+        if owner in demo_staff:
             conversations[key] = dict(
                 id=key, owner=staff[owner].name, client=client, destination=destination,
                 source=source, status=status, date=(today - timedelta(days=days_ago)).isoformat(),
@@ -89,9 +80,9 @@ def workspace(session: Session, user: User) -> dict:
         "requests": list(requests.values()),
         "proposals": proposals,
         "tours": list(TOURS) if user.plan != "Basic" else [],
-        "quota": quota_for(user),
+        "quota": quota_for(user, usage.get(user.id)),
         "team": [
-            {"id": member.id, "name": member.name, "quota": quota_for(member)}
+            {"id": member.id, "name": member.name, "quota": quota_for(member, usage.get(member.id))}
             for member in staff.values() if member.role == "manager"
         ] if user.role == "admin" else [],
         "plans": PLANS,

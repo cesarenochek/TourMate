@@ -1,8 +1,4 @@
-from pathlib import Path
-
 import pytest
-from alembic import command
-from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,28 +7,7 @@ from app.config import Settings
 from app.db import make_engine
 from app.main import COOKIE, create_app
 from app.models import LoginSession, User
-from app.seed import DEMO_PASSWORD, seed_demo
-
-
-@pytest.fixture(scope="module")
-def database_url(tmp_path_factory):
-    url = f"sqlite:///{tmp_path_factory.mktemp('data') / 'test.sqlite3'}"
-    with pytest.MonkeyPatch.context() as environment:
-        environment.setenv("DATABASE_URL", url)
-        config = Config(str(Path(__file__).parents[1] / "alembic.ini"))
-        command.upgrade(config, "head")
-        command.check(config)
-    engine = make_engine(url)
-    with Session(engine) as session:
-        seed_demo(session)
-    engine.dispose()
-    return url
-
-
-@pytest.fixture
-def client(database_url):
-    with TestClient(create_app(Settings(database_url=database_url))) as test_client:
-        yield test_client
+from app.seed import DEMO_PASSWORD
 
 
 def login(client, username):
@@ -73,10 +48,23 @@ def test_agency_and_role_isolation(client, username, ids, staff):
     assert bool(data["proposals"]) == (username in {"manager", "admin"})
     assert bool(data["tours"]) == (username != "ilya")
     if staff:
-        assert {member["id"]: member["quota"]["ai_used"] for member in data["team"]} == {1: 32, 3: 17}
+        assert {member["id"]: member["quota"]["ai_used"] for member in data["team"]} == {1: 0, 3: 0}
 
 
 def test_disabled_demo_rejects_demo_account(database_url):
     with TestClient(create_app(Settings(database_url=database_url, demo_mode=False))) as client:
         assert client.get("/api/config").json() == {"demo_mode": False}
         assert login(client, "manager").status_code == 401
+
+
+def test_preview_session_works_when_browser_drops_cookies(database_url):
+    with TestClient(create_app(Settings(database_url=database_url, preview_session=True))) as client:
+        response = login(client, "manager")
+        header = {"X-TourMate-Session": response.json()["preview_token"]}
+        client.cookies.clear()
+        assert client.get("/api/me", headers=header).json()["email"] == "manager@tourmate.test"
+        assert client.get("/api/workspace", headers=header).status_code == 200
+        assert client.post("/api/logout", headers=header).status_code == 204
+        assert client.get("/api/me", headers=header).status_code == 401
+    with TestClient(create_app(Settings(database_url=database_url))) as client:
+        assert "preview_token" not in login(client, "manager").json()

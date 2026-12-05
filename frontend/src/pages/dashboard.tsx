@@ -1,18 +1,11 @@
 import { useState } from "react"
 import { ArrowRight, CalendarDays, ClipboardList, Clock3, FileText, MessageSquare } from "lucide-react"
 import { Link } from "react-router-dom"
-import { Avatar, Blank, Details, PageTitle, QuotaCard, StatusBadge } from "@/components/common"
+import { Avatar, Blank, PageTitle, QuotaCard, StatusBadge } from "@/components/common"
 import { Button } from "@/components/ui/button"
 import type { Conversation, Profile, Workspace } from "@/lib/api"
 import { shortDate } from "@/lib/format"
-
-export function ConversationDetails({ conversation, close }: { conversation: Conversation; close: () => void }) {
-  return <Details title={conversation.client} subtitle={`${conversation.source} · ${shortDate(conversation.date)}`} close={close}>
-    <dl className="record-fields"><div><dt>Направление</dt><dd>{conversation.destination}</dd></div>
-      <div><dt>Менеджер</dt><dd>{conversation.owner}</dd></div></dl>
-    <div className="message-preview"><span>{conversation.client}</span><p>{conversation.message}</p></div>
-  </Details>
-}
+import { ConversationWorkflow } from "./travel-workflow"
 
 export function Dashboard({ data, profile }: { data: Workspace; profile: Profile }) {
   const [period, setPeriod] = useState("30")
@@ -72,7 +65,7 @@ export function Dashboard({ data, profile }: { data: Workspace; profile: Profile
       </section>
       <QuotaCard quota={data.quota} link />
     </div>
-    {open && <ConversationDetails conversation={open} close={() => setOpen(null)} />}
+    {open && <ConversationWorkflow conversation={open} provider={data.ai_provider} close={() => setOpen(null)} />}
     {data.team.length > 0 && <section className="surface panel team-preview">
       <div className="panel-title"><h2>Менеджеры агентства</h2><Link className="text-link" to="/plans">Лимиты команды <ArrowRight size={16} /></Link></div>
       <div className="team-names">{data.team.map((person, index) => <span key={person.id}><Avatar name={person.name} tone={index} />{person.name}</span>)}</div>

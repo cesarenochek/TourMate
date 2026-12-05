@@ -22,6 +22,9 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-tourmate}:${POSTGRES_PASSWORD:-tourmate-local}@db:5432/${POSTGRES_DB:-tourmate}
       TOURMATE_DEMO_MODE: ${TOURMATE_DEMO_MODE:-true}
       TOURMATE_COOKIE_SECURE: ${TOURMATE_COOKIE_SECURE:-false}
+      TOURMATE_PREVIEW_SESSION: ${TOURMATE_PREVIEW_SESSION:-false}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"]
       interval: 3s

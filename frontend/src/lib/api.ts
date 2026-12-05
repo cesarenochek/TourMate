@@ -1,3 +1,5 @@
+import type { QueryClient } from "@tanstack/react-query"
+
 export type Profile = {
   id: number
   name: string
@@ -8,7 +10,7 @@ export type Profile = {
 
 export type Status = "Новый" | "В работе" | "Готово КП"
 export type Conversation = {
-  id: number
+  id: number | string
   client: string
   owner: string
   destination: string
@@ -16,21 +18,25 @@ export type Conversation = {
   status: Status
   date: string
   message: string
+  request_id?: string | null
+  editable?: boolean
 }
 export type TravelRequest = Conversation & {
-  adults: number; children: number; budget: number; departure: string; duration: string
+  adults: number | null; children: number | null; budget: number | null; departure: string | null
+  duration: string | null; confirmed?: boolean; currency?: string | null
 }
 export type Tour = {
   id: number; country: string; resort: string; hotel: string; stars: number;
   nights: number; meal: string; price: number; description: string
 }
 export type Proposal = {
-  id: number; title: string; client: string; destination: string; date: string; price: number; owner: string
+  id: number | string; title: string; client: string; destination: string; date: string; price: number; owner: string; downloadable?: boolean
 }
 export type Quota = {
   plan: string; price: number; ai_limit: number | null; pdf_limit: number | null; ai_used: number; pdf_used: number
 }
 export type Workspace = {
+  ai_provider: "mock" | "openai"
   conversations: Conversation[]
   requests: TravelRequest[]
   tours: Tour[]
@@ -46,15 +52,72 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${url}`, {
-    ...init,
-    headers: init?.body ? { "Content-Type": "application/json" } : undefined,
-  })
-  if (response.status === 204) return undefined as T
+
+export type TripFields = {
+  destination: string | null; departure_city: string | null; date_from: string | null
+  date_to: string | null; duration: number | null; adults: number | null; children: (number | null)[] | null
+  budget_min: number | null; budget_max: number | null; currency: string | null; meal_type: string | null
+  hotel_preferences: string | null; vacation_type: string | null; additional_preferences: string | null
+}
+
+export type TripDetail = {
+  id: string; client: string; conversation_id: string; fields: TripFields
+  missing_fields: (keyof TripFields)[]; questions: string[]; provider: "mock" | "openai"
+  confirmed: boolean; revision: number; editable: boolean
+}
+
+export function previewSession(token: string | null) {
+  try {
+    if (token) sessionStorage.setItem("tourmate-preview-session", token)
+    else sessionStorage.removeItem("tourmate-preview-session")
+  } catch {
+    // The in-memory session still works if browser storage is unavailable.
+  }
+  activePreviewSession = token
+}
+
+let activePreviewSession: string | null = null
+try {
+  activePreviewSession = sessionStorage.getItem("tourmate-preview-session")
+} catch {
+  // Browser storage is optional.
+}
+
+async function request(url: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers)
+  if (init?.body) headers.set("Content-Type", "application/json")
+  if (activePreviewSession) headers.set("X-TourMate-Session", activePreviewSession)
+  const response = await fetch(`/api${url}`, { ...init, headers })
   if (!response.ok) {
     const error = await response.json().catch(() => null)
-    throw new ApiError(response.status, typeof error?.detail === "string" ? error.detail : "Запрос не выполнен. Попробуйте ещё раз.")
+    const detail = typeof error?.detail === "string" ? error.detail : error?.detail?.[0]?.msg
+    throw new ApiError(response.status, detail ?? "Запрос не выполнен. Попробуйте ещё раз.")
   }
+  return response
+}
+
+export async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await request(url, init)
+  if (response.status === 204) return undefined as T
   return response.json()
+}
+
+export const json = (method: "POST" | "PUT", payload: unknown): RequestInit => ({
+  method, body: JSON.stringify(payload),
+})
+
+export async function downloadPdf(id: string) {
+  const response = await request(`/proposals/${id}/pdf`)
+  const blob = URL.createObjectURL(await response.blob())
+  const link = document.createElement("a")
+  link.href = blob
+  link.download = `tourmate-${id}.pdf`
+  document.body.append(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(blob), 60_000)
+}
+
+export function clearPrivateQueries(client: QueryClient) {
+  client.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== "me" && queryKey[0] !== "config" })
 }

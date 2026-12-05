@@ -1,4 +1,6 @@
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, ForeignKey, String
+from datetime import date
+
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, ForeignKey, LargeBinary, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -37,3 +39,59 @@ class LoginSession(Base):
     token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     expires_at: Mapped[int] = mapped_column(BigInteger, index=True)
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    client: Mapped[str] = mapped_column(String(160))
+    source: Mapped[str] = mapped_column(String(16))
+    messages: Mapped[list] = mapped_column(JSON)
+    created_on: Mapped[date]
+
+
+class TravelRequest(Base):
+    __tablename__ = "travel_requests"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), unique=True)
+    fields: Mapped[dict] = mapped_column(JSON)
+    missing_fields: Mapped[list] = mapped_column(JSON)
+    questions: Mapped[list] = mapped_column(JSON)
+    provider: Mapped[str] = mapped_column(String(16))
+    confirmed: Mapped[bool] = mapped_column(Boolean)
+    revision: Mapped[int]
+
+
+class Proposal(Base):
+    __tablename__ = "proposals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    request_id: Mapped[str] = mapped_column(ForeignKey("travel_requests.id"), index=True)
+    created_on: Mapped[date]
+    tour_ids: Mapped[list] = mapped_column(JSON)
+    title: Mapped[str] = mapped_column(String(200))
+    comment: Mapped[str] = mapped_column(Text)
+    price: Mapped[int]
+    pdf: Mapped[bytes] = mapped_column(LargeBinary)
+
+
+class UsagePeriod(Base):
+    __tablename__ = "usage_periods"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    month: Mapped[date] = mapped_column(primary_key=True)
+    ai_used: Mapped[int]
+    pdf_used: Mapped[int]
+
+
+class UsageEvent(Base):
+    __tablename__ = "usage_events"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    month: Mapped[date]
+    kind: Mapped[str] = mapped_column(String(8))
+    record_id: Mapped[str] = mapped_column(String(36))

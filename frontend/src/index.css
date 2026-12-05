@@ -279,3 +279,36 @@ button.table-client:hover { color: var(--blue); text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; }
 }
+
+.detail-wide { width: min(660px, calc(100vw - 24px)); }
+.workflow-form { display: grid; gap: 12px; margin-top: 15px; }
+.workflow-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.workflow-form label { display: grid; gap: 4px; min-width: 0; color: #405472; font-size: 12px; font-weight: 800; }
+.workflow-form input:not([type="checkbox"]), .workflow-form textarea, .workflow-form select {
+  min-width: 0; width: 100%; padding: 8px 10px; border: 1px solid #dbe3ee; border-radius: 8px;
+  color: var(--ink); background: white; font: inherit; font-size: 13px; font-weight: 650;
+}
+.workflow-form fieldset:disabled input, .workflow-form fieldset:disabled textarea, .workflow-form fieldset:disabled select { background: #f7f9fc; }
+.workflow-form textarea { resize: vertical; }
+.workflow-tabs, .workflow-actions, .selected-tours { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.workflow-tabs { margin-top: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.workflow-actions { justify-content: flex-end; margin-top: 12px; }
+.workflow-form .workflow-actions { margin-top: 0; }
+.workflow-notice { padding: 10px 12px; background: #edf4ff; border-radius: 8px; font-size: 12px; color: #284570; }
+.workflow-notice ul { list-style: disc; margin: 6px 0 0 16px; }
+.chat-log { display: grid; gap: 7px; max-height: 45vh; overflow-y: auto; margin: 0 0 12px; }
+.chat-log p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.selection-heading { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+.tour-selection { display: grid; gap: 6px; max-height: 33vh; overflow-y: auto; }
+.workflow-form .offer-option {
+  grid-template-columns: 19px minmax(0, 1fr) max-content; align-items: center; gap: 7px;
+  border: 1px solid var(--border); padding: 9px; border-radius: 8px; color: var(--ink); cursor: pointer;
+}
+.offer-option input { width: 15px; height: 15px; accent-color: var(--blue); }
+.offer-option small { display: block; font-size: 11px; color: var(--muted); font-weight: 650; }
+.offer-option strong { color: #2459c0; font-size: 12px; }
+@media (max-width: 420px) {
+  .detail-inner { padding: 16px; }
+  .workflow-fields { grid-template-columns: 1fr; }
+  .offer-option strong { white-space: nowrap; }
+}

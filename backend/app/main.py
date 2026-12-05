@@ -10,12 +10,15 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from .ai import AIProvider, MockAIProvider, OpenAIProvider
 from .config import Settings
 from .db import make_engine
 from .demo import workspace
 from .models import Agency, LoginSession, User
+from .workflow import create_workflow_router, list_records
 
 COOKIE = "tourmate_session"
+PREVIEW_HEADER = "X-TourMate-Session"
 SESSION_SECONDS = 12 * 60 * 60
 password_hash = PasswordHash.recommended()
 dummy_hash = password_hash.hash(secrets.token_urlsafe(32))
@@ -37,9 +40,12 @@ def public_profile(user: User, agency: Agency) -> dict:
     }
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, provider: AIProvider | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     engine = make_engine(settings.database_url)
+    ai = provider or (OpenAIProvider(settings.openai_api_key, settings.openai_model)
+                      if settings.openai_api_key else MockAIProvider())
+    preview = settings.preview_session and settings.demo_mode
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -52,15 +58,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with Session(engine) as session:
             yield session
 
+    def session_token(request: Request) -> str:
+        if preview and request.headers.get(PREVIEW_HEADER):
+            return request.headers[PREVIEW_HEADER]
+        return request.cookies.get(COOKIE, "")
+
     def current_user(request: Request, session: Session = Depends(db)) -> User:
-        token = request.cookies.get(COOKIE, "")
+        token = session_token(request)
         if len(token) != 43:
             raise HTTPException(401, "Войдите в TourMate.")
         login = session.get(LoginSession, digest(token))
         user = session.get(User, login.user_id) if login and login.expires_at > time.time() else None
-        if user is None or (user.is_demo and not settings.demo_mode):
+        if (user is None or (user.is_demo and not settings.demo_mode)
+                or (preview and request.headers.get(PREVIEW_HEADER) and not user.is_demo)):
             raise HTTPException(401, "Войдите в TourMate.")
         return user
+
+    api.include_router(create_workflow_router(db, current_user, ai))
 
     @api.middleware("http")
     async def cache_control(request: Request, call_next):
@@ -89,7 +103,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             user.password_hash = replacement
         now = int(time.time())
         session.execute(delete(LoginSession).where(LoginSession.expires_at <= now))
-        previous_token = request.cookies.get(COOKIE, "")
+        previous_token = session_token(request)
         if len(previous_token) == 43:
             session.execute(delete(LoginSession).where(LoginSession.token_hash == digest(previous_token)))
         token = secrets.token_urlsafe(32)
@@ -98,11 +112,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session.commit()
         response.set_cookie(COOKIE, token, max_age=SESSION_SECONDS, httponly=True,
                             secure=settings.cookie_secure, samesite="strict", path="/api")
+        if preview and user.is_demo:
+            profile["preview_token"] = token
         return profile
 
     @api.post("/api/logout", status_code=204)
     def logout(request: Request, session: Session = Depends(db)):
-        token = request.cookies.get(COOKIE, "")
+        token = session_token(request)
         if len(token) == 43:
             session.execute(delete(LoginSession).where(LoginSession.token_hash == digest(token)))
             session.commit()
@@ -117,9 +133,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @api.get("/api/workspace")
     def get_workspace(user: User = Depends(current_user), session: Session = Depends(db)):
-        if not settings.demo_mode or not user.is_demo:
-            raise HTTPException(403, "Демонстрационное пространство недоступно.")
-        return workspace(session, user)
+        result = workspace(session, user, fixtures=settings.demo_mode and user.is_demo)
+        names = ("conversations", "requests", "proposals")
+        for name, records in zip(names, list_records(session, user)):
+            result[name] = records + result[name]
+        result["ai_provider"] = ai.name
+        return result
 
     return api
 

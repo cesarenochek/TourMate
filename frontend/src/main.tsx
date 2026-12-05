@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Dashboard } from "@/pages/dashboard"
 import { Login } from "@/pages/login"
 import { Plans, Proposals, Records, Settings, Tours } from "@/pages/workspace-pages"
-import { api, ApiError, type Profile, type Workspace } from "@/lib/api"
+import { api, ApiError, clearPrivateQueries, previewSession, type Profile, type Workspace } from "@/lib/api"
 import { today } from "@/lib/format"
 import "@fontsource-variable/manrope"
 import "./index.css"
@@ -35,14 +35,16 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
   const data = useQuery({ queryKey: ["workspace", profile.id], queryFn: () => api<Workspace>("/workspace") })
   useEffect(() => {
     if (data.error instanceof ApiError && data.error.status === 401) {
-      queryClient.removeQueries({ queryKey: ["workspace"] })
+      previewSession(null)
+      clearPrivateQueries(queryClient)
       queryClient.setQueryData(["me"], null)
     }
   }, [data.error, queryClient])
   const logout = useMutation({
     mutationFn: () => api("/logout", { method: "POST" }),
     onSuccess: () => {
-      queryClient.removeQueries({ queryKey: ["workspace"] })
+      previewSession(null)
+      clearPrivateQueries(queryClient)
       queryClient.setQueryData(["me"], null)
     },
   })
@@ -110,7 +112,10 @@ function App() {
       try {
         return await api<Profile>("/me")
       } catch (error) {
-        if (error instanceof ApiError && error.status === 401) return null
+        if (error instanceof ApiError && error.status === 401) {
+          previewSession(null)
+          return null
+        }
         throw error
       }
     },
