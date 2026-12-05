@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { ArrowRight, Download, FileUp, Sparkles } from "lucide-react"
+import { ArrowRight, Check, ChevronDown, Download, LoaderCircle, MessageSquare, Sparkles } from "lucide-react"
 import { Link, useNavigate } from "react-router-dom"
 import { Details, ErrorState, Loading } from "@/components/common"
 import { Button } from "@/components/ui/button"
@@ -20,17 +20,39 @@ const currencies = ["RUB", "USD", "EUR", "AED", "TRY", "THB", "CNY", "KZT", "GEL
 
 type Source = "Текст" | "TXT" | "Telegram"
 
-export function ImportDialog({ close, imported }: { close: () => void; imported: (id: string) => void }) {
+function importConversation(client: string, source: Source, content: string) {
+  return api<{ id: string }>("/conversations", json("POST", { client, source, content }))
+}
+
+function fillFromConversation(id: string) {
+  return api<{ id: string }>(`/conversations/${id}/analyze`, { method: "POST" })
+}
+
+export function ImportDialog({ close, provider }: { close: () => void; provider: Workspace["ai_provider"] }) {
   const cache = useQueryClient()
+  const navigate = useNavigate()
   const [client, setClient] = useState("")
   const [source, setSource] = useState<Source>("Текст")
   const [content, setContent] = useState("")
   const [filename, setFilename] = useState("")
   const [error, setError] = useState("")
+  const [savedId, setSavedId] = useState<string>()
   const submit = useMutation({
-    mutationFn: () => api<{ id: string }>("/conversations", json("POST", { client, source, content })),
-    onSuccess: ({ id }) => { void cache.invalidateQueries({ queryKey: ["workspace"] }); imported(id) },
+    mutationFn: async (fill: boolean) => {
+      const dialogId = savedId ?? (await importConversation(client, source, content)).id
+      setSavedId(dialogId)
+      if (!fill) return `/conversations?open=${dialogId}`
+      const trip = await fillFromConversation(dialogId)
+      return `/requests?open=${trip.id}`
+    },
+    onSuccess: async (path) => {
+      await cache.invalidateQueries({ queryKey: ["workspace"] })
+      close()
+      navigate(path)
+    },
+    onError: () => { void cache.invalidateQueries({ queryKey: ["workspace"] }) },
   })
+  const locked = Boolean(savedId) || submit.isPending
 
   async function read(file: File | undefined) {
     setContent("")
@@ -50,22 +72,36 @@ export function ImportDialog({ close, imported }: { close: () => void; imported:
     }
   }
 
-  return <Details title="Импорт переписки" subtitle="Переписка сохранится в ваших диалогах" close={close} wide>
-    <form className="workflow-form" onSubmit={(event) => { event.preventDefault(); submit.mutate() }}>
-      <div className="workflow-fields">
-        <label>Имя клиента<input value={client} maxLength={160} onChange={(event) => setClient(event.target.value)} placeholder="Можно оставить пустым" /></label>
-        <label>Формат<select value={source} onChange={(event) => {
-          setSource(event.target.value as Source); setContent(""); setFilename(""); setError("")
-        }}><option>Текст</option><option>TXT</option><option value="Telegram">Telegram Desktop JSON</option></select></label>
-      </div>
-      {source === "Текст" ? <label>Текст переписки<textarea required rows={7} maxLength={60_000} value={content}
-        onChange={(event) => setContent(event.target.value)} placeholder="Вставьте сообщения клиента и менеджера" /></label>
-        : <label key={source}>Файл переписки<input type="file" accept={source === "TXT" ? ".txt" : ".json"}
-          onChange={(event) => { void read(event.target.files?.[0]) }} />{filename && <small>{filename}</small>}</label>}
+  return <Details title="Новая заявка из переписки" subtitle="Перенесём сведения о поездке в карточку, которую можно отредактировать."
+    close={close} wide busy={submit.isPending}>
+    <form className="workflow-form" onSubmit={(event) => { event.preventDefault(); submit.mutate(true) }}>
+      <fieldset className="import-fields" disabled={locked}>
+        <div className="workflow-fields">
+          <label>Имя клиента<input value={client} maxLength={160} onChange={(event) => setClient(event.target.value)} placeholder="Можно оставить пустым" /></label>
+          <label>Формат<select value={source} onChange={(event) => {
+            setSource(event.target.value as Source); setContent(""); setFilename(""); setError("")
+          }}><option>Текст</option><option>TXT</option><option value="Telegram">Telegram Desktop JSON</option></select></label>
+        </div>
+        {source === "Текст" ? <label>Текст переписки<textarea required rows={7} maxLength={60_000} value={content}
+          onChange={(event) => setContent(event.target.value)} placeholder="Вставьте сообщения клиента и менеджера" /></label>
+          : <label key={source}>Файл переписки<input type="file" accept={source === "TXT" ? ".txt" : ".json"}
+            onChange={(event) => { void read(event.target.files?.[0]) }} />{filename && <small>{filename}</small>}</label>}
+        {source === "Текст" && <button className="text-link example-link" type="button" onClick={() => {
+          setClient("Елена Смирнова"); setContent(sample)
+        }}>Вставить пример</button>}
+      </fieldset>
+      {submit.isPending && <p className="inline-feedback" role="status"><LoaderCircle className="spinner" size={16} />
+        {submit.variables && savedId ? "Читаем переписку и заполняем карточку…" : "Сохраняем переписку…"}</p>}
+      {submit.isError && savedId && <p className="inline-feedback">Переписка сохранена. Можно повторить анализ или открыть диалог.</p>}
       {(error || submit.error) && <p className="form-error" role="alert">{error || submit.error?.message}</p>}
+      {provider === "openai" && <p className="panel-subtitle">Для автозаполнения текст переписки отправляется в OpenAI.</p>}
       <div className="workflow-actions">
-        {source === "Текст" && <Button variant="outline" onClick={() => { setClient("Елена Смирнова"); setContent(sample) }}>Вставить пример</Button>}
-        <Button type="submit" disabled={!content.trim() || submit.isPending}><FileUp size={16} />{submit.isPending ? "Сохраняем…" : "Импортировать"}</Button>
+        <Button variant="outline" disabled={!content.trim() || submit.isPending} onClick={() => submit.mutate(false)}>
+          {savedId ? "Открыть сохранённый диалог" : "Только сохранить диалог"}
+        </Button>
+        <Button type="submit" disabled={!content.trim() || submit.isPending}><Sparkles size={16} />
+          {submit.isPending ? (submit.variables ? "Заполняем…" : "Сохраняем…") : savedId ? "Повторить анализ" : "Заполнить заявку"}
+        </Button>
       </div>
     </form>
   </Details>
@@ -83,19 +119,22 @@ export function ConversationWorkflow({ conversation, provider, close }: {
     queryFn: () => api<{ messages: { text: string; author: string | null; date: string | null }[];
       request_id: string | null; editable: boolean; confirmed: boolean }>(`/conversations/${key}`),
   })
+  const [copyId, setCopyId] = useState<string>()
   const operation = useMutation({
-    mutationFn: () => stored
-      ? api<{ id: string }>(`/conversations/${key}/analyze`, { method: "POST" })
-      : api<{ id: string }>("/conversations", json("POST", { client: conversation.client, source: "Текст", content: conversation.message })),
-    onSuccess: ({ id }) => {
-      void cache.invalidateQueries({ queryKey: ["workspace"] })
-      void cache.invalidateQueries({ queryKey: ["dialog", key] })
-      close()
-      navigate(`${stored ? "/requests" : "/conversations"}?open=${id}`)
+    mutationFn: async () => {
+      const dialogId = stored ? key : copyId ?? (await importConversation(conversation.client, "Текст", conversation.message)).id
+      if (!stored) setCopyId(dialogId)
+      return fillFromConversation(dialogId)
     },
+    onSuccess: async ({ id }) => {
+      await Promise.all([cache.invalidateQueries({ queryKey: ["workspace"] }), cache.invalidateQueries({ queryKey: ["dialog", key] })])
+      close()
+      navigate(`/requests?open=${id}`)
+    },
+    onError: () => { void cache.invalidateQueries({ queryKey: ["workspace"] }) },
   })
   const messages = detail.data?.messages ?? [{ text: conversation.message, author: conversation.client, date: null }]
-  return <Details title={conversation.client} subtitle={`${conversation.source} · ${shortDate(conversation.date)}`} close={close} wide>
+  return <Details title={conversation.client} subtitle={`${conversation.source} · ${shortDate(conversation.date)}`} close={close} wide busy={operation.isPending}>
     <dl className="record-fields"><div><dt>Направление</dt><dd>{conversation.destination}</dd></div>
       <div><dt>Менеджер</dt><dd>{conversation.owner}</dd></div></dl>
     {stored && detail.isPending ? <Loading /> : detail.isError ? <ErrorState retry={() => void detail.refetch()} /> :
@@ -105,18 +144,20 @@ export function ConversationWorkflow({ conversation, provider, close }: {
       </div>)}</div>}
     {operation.error && <p className="form-error" role="alert">{operation.error.message}</p>}
     <div className="workflow-actions">
+      {copyId && operation.isError && <Button variant="outline" asChild><Link to={`/conversations?open=${copyId}`} onClick={close}>Открыть сохранённый диалог</Link></Button>}
       {detail.data?.request_id && <Button variant="outline" asChild><Link to={`/requests?open=${detail.data.request_id}`} onClick={close}>Открыть заявку <ArrowRight size={16} /></Link></Button>}
-      {!stored ? <Button disabled={operation.isPending} onClick={() => operation.mutate()}>{operation.isPending ? "Сохраняем…" : "Создать рабочую копию"}</Button>
-        : detail.data?.editable && !detail.data.confirmed && <Button disabled={operation.isPending} onClick={() => operation.mutate()}>
-          <Sparkles size={16} />{operation.isPending ? "Анализируем…" : detail.data.request_id ? "Повторить анализ" : "Проанализировать переписку"}
-        </Button>}
+      {(!stored || (detail.data?.editable && !detail.data.confirmed)) && <Button disabled={operation.isPending} onClick={() => operation.mutate()}>
+        {operation.isPending ? <LoaderCircle className="spinner" size={16} /> : <Sparkles size={16} />}
+        {operation.isPending ? "Заполняем заявку…" : detail.data?.request_id || copyId ? "Повторить анализ" : "Заполнить заявку из диалога"}
+      </Button>}
     </div>
-    {stored && <p className="panel-subtitle">{provider === "openai" ? "Режим OpenAI. При анализе текст отправляется в API OpenAI." : "Демонстрационный анализатор. Текст обрабатывается локально."}</p>}
+    {provider === "openai" && (!stored || (detail.data?.editable && !detail.data.confirmed)) &&
+      <p className="panel-subtitle">Для автозаполнения текст переписки отправляется в OpenAI.</p>}
   </Details>
 }
 
-const compactText = ["destination", "departure_city", "meal_type", "vacation_type"] as const
-const numeric = ["duration", "adults", "budget_min", "budget_max"] as const
+type TextField = "destination" | "departure_city" | "meal_type" | "vacation_type"
+type NumericField = "duration" | "adults" | "budget_min" | "budget_max"
 const dateKeys = ["date_from", "date_to"] as const
 const preferences = ["hotel_preferences", "additional_preferences"] as const
 
@@ -140,27 +181,57 @@ function TripForm({ info, saved }: { info: TripDetail; saved: () => void }) {
     setError("")
     save.mutate(ages?.map((age) => age === "?" ? null : Number(age)) ?? null)
   }
-  return <form className="workflow-form" onSubmit={submit}>
-    {info.questions.length > 0 && <div className="workflow-notice"><b>Что уточнить у клиента</b>
-      <ul>{info.questions.map((question, index) => <li key={index}>{question}</li>)}</ul></div>}
-    <fieldset className="workflow-fields" disabled={!info.editable || save.isPending}>
-      {compactText.map((key) => <label key={key}>{labels[key]}<input maxLength={160} required={key === "destination"}
-        value={fields[key] ?? ""} onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} /></label>)}
-      {dateKeys.map((key) => <label key={key}>{labels[key]}<input type="date" value={fields[key] ?? ""}
-        onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} /></label>)}
-      {numeric.map((key) => <label key={key}>{labels[key]}<input type="number" step={1} min={key.startsWith("budget") ? 0 : 1}
-        max={key === "adults" ? 99 : key === "duration" ? 365 : 1_000_000_000}
-        value={fields[key] ?? ""} onChange={(event) => setFields({ ...fields, [key]: event.target.value === "" ? null : Number(event.target.value) })} /></label>)}
-      <label>Валюта<select value={fields.currency ?? ""} onChange={(event) => setFields({ ...fields, currency: event.target.value || null })}>
-        <option value="">Не указана</option>{currencies.map((currency) => <option key={currency}>{currency}</option>)}</select></label>
-      <label>Возраст детей<input value={children} placeholder="Например, 7, ?"
-        onChange={(event) => setChildren(event.target.value)} /></label>
-      {preferences.map((key) => <label key={key}>{labels[key]}<textarea rows={2} maxLength={1000} value={fields[key] ?? ""}
-        onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} /></label>)}
+  function textField(key: TextField) {
+    return <label>{labels[key]}<input maxLength={160} required={key === "destination"}
+      placeholder="Уточняется" value={fields[key] ?? ""}
+      onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} /></label>
+  }
+
+  function numericField(key: NumericField) {
+    return <label>{labels[key]}<input type="number" step={1} min={key.startsWith("budget") ? 0 : 1}
+      max={key === "adults" ? 99 : key === "duration" ? 365 : 1_000_000_000}
+      placeholder="Уточняется" value={fields[key] ?? ""}
+      onChange={(event) => setFields({ ...fields, [key]: event.target.value === "" ? null : Number(event.target.value) })} /></label>
+  }
+
+  return <form className="workflow-form trip-form" onSubmit={submit}>
+    {info.questions.length > 0 && <details className="workflow-notice trip-questions">
+      <summary>Что уточнить у клиента <span className="question-count">{info.questions.length}</span><ChevronDown size={16} /></summary>
+      <ul>{info.questions.map((question, index) => <li key={index}>{question}</li>)}</ul></details>}
+    <fieldset className="trip-fields" disabled={!info.editable || save.isPending}>
+      <section className="trip-section">
+        <h3>Маршрут и даты</h3>
+        <div className="workflow-fields">
+          {textField("destination")}{textField("departure_city")}
+          {dateKeys.map((key) => <label key={key}>{labels[key]}<input type="date" value={fields[key] ?? ""}
+            onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} /></label>)}
+          {numericField("duration")}
+        </div>
+      </section>
+      <section className="trip-section">
+        <h3>Туристы и бюджет</h3>
+        <div className="workflow-fields">
+          {numericField("adults")}
+          <label>Возраст детей<input value={children} placeholder="Например, 7, ?"
+            onChange={(event) => setChildren(event.target.value)} /></label>
+          {numericField("budget_min")}{numericField("budget_max")}
+          <label>Валюта<select value={fields.currency ?? ""} onChange={(event) => setFields({ ...fields, currency: event.target.value || null })}>
+            <option value="">Не указана</option>{currencies.map((currency) => <option key={currency}>{currency}</option>)}</select></label>
+        </div>
+      </section>
+      <section className="trip-section">
+        <h3>Пожелания</h3>
+        <div className="workflow-fields">
+          {textField("meal_type")}{textField("vacation_type")}
+          {preferences.map((key) => <label key={key}>{labels[key]}<textarea rows={2} maxLength={1000} value={fields[key] ?? ""}
+            onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} /></label>)}
+        </div>
+      </section>
     </fieldset>
     {(error || save.error) && <p className="form-error" role="alert">{error || save.error?.message}</p>}
-    {info.editable && <div className="workflow-actions"><Button type="submit" disabled={save.isPending}>
-      {save.isPending ? "Сохраняем…" : info.confirmed ? "Сохранить параметры" : "Подтвердить заявку"}
+    {info.editable && <div className="workflow-actions trip-actions"><Button type="submit" disabled={save.isPending}>
+      {!save.isPending && <Check size={16} />}
+      {save.isPending ? "Сохраняем…" : info.confirmed ? "Сохранить изменения" : "Подтвердить заявку"}
     </Button></div>}
   </form>
 }
@@ -216,13 +287,21 @@ export function RequestWorkflow({ id, data, close }: { id: string; data: Workspa
   const [step, setStep] = useState<"fields" | "offers">("fields")
   const query = useQuery({ queryKey: ["trip", id], queryFn: () => api<TripDetail>(`/requests/${id}`) })
   const info = query.data
-  return <Details title={info?.client ?? "Заявка"} subtitle={info?.provider === "openai" ? "Анализ OpenAI" : "Демонстрационный анализ"} close={close} wide>
+  const subtitle = info?.confirmed ? "Подтверждённая заявка" : "Черновик из переписки"
+  return <Details title={info ? `Заявка · ${info.client}` : "Заявка"} subtitle={subtitle} close={close} wide>
     {query.isPending ? <Loading /> : query.isError ? <ErrorState retry={() => void query.refetch()} /> :
       <>
-        <div className="workflow-tabs">
-          <Button size="small" variant={step === "fields" ? "default" : "outline"} onClick={() => setStep("fields")}>Параметры поездки</Button>
-          {query.data.confirmed && query.data.editable && <Button size="small" variant={step === "offers" ? "default" : "outline"} onClick={() => setStep("offers")}>Туры и PDF</Button>}
-        </div>
+        {query.data.confirmed && query.data.editable && <div className="workflow-tabs" role="group" aria-label="Разделы заявки">
+          <Button size="small" variant={step === "fields" ? "default" : "outline"} aria-pressed={step === "fields"} onClick={() => setStep("fields")}>Карточка заявки</Button>
+          <Button size="small" variant={step === "offers" ? "default" : "outline"} aria-pressed={step === "offers"} onClick={() => setStep("offers")}>Туры и PDF</Button>
+        </div>}
+        {(step === "fields" || !query.data.confirmed) && <div className="trip-source">
+          <div className="trip-source-icon"><Sparkles size={18} /></div>
+          <div><b>Заполнено из переписки</b>
+            <p>{query.data.editable ? "Проверьте найденные сведения и исправьте их прямо в карточке. Пустые поля можно заполнить после уточнения." : "Карточка доступна для просмотра. Изменения вносит менеджер, который ведёт диалог."}</p>
+          </div>
+          <Link className="text-link" to={`/conversations?open=${query.data.conversation_id}`} onClick={close}><MessageSquare size={15} /> Переписка</Link>
+        </div>}
         {step === "fields" || !query.data.confirmed
           ? <TripForm key={query.data.revision} info={query.data} saved={async () => {
             await Promise.all([query.refetch(), cache.invalidateQueries({ queryKey: ["workspace"] })])

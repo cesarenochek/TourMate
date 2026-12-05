@@ -1,12 +1,12 @@
-import { useEffect, useRef, type ReactNode } from "react"
-import { ArrowRight, LoaderCircle, Plane, SearchX, X } from "lucide-react"
+import { useEffect, useId, useRef, type ReactNode } from "react"
+import { ArrowRight, LoaderCircle, SearchX, X } from "lucide-react"
 import { Link } from "react-router-dom"
 import type { Quota, Status } from "@/lib/api"
 import { formatNumber, initials } from "@/lib/format"
 import { Button } from "./ui/button"
 
 export function Brand() {
-  return <span className="brand"><span className="brand-mark"><Plane size={22} strokeWidth={2.2} /></span>TourMate</span>
+  return <span className="brand"><img className="brand-mark" src="/tourmate-mark.webp" alt="" width={42} height={42} />TourMate</span>
 }
 
 export function Avatar({ name, tone = 0 }: { name: string; tone?: number }) {
@@ -19,8 +19,8 @@ export function StatusBadge({ status }: { status: Status }) {
   return <span className={`status status-${statusClass[status]}`}><i />{status}</span>
 }
 
-export function PageTitle({ title, summary, actions }: { title: string; summary: string; actions?: ReactNode }) {
-  return <div className="page-title"><div><h1>{title}</h1><p>{summary}</p></div>{actions}</div>
+export function PageTitle({ title, summary, actions }: { title: string; summary?: string; actions?: ReactNode }) {
+  return <div className="page-title"><div><h1>{title}</h1>{summary && <p>{summary}</p>}</div>{actions}</div>
 }
 
 export function Blank({ children }: { children: ReactNode }) {
@@ -35,16 +35,18 @@ export function ErrorState({ retry }: { retry: () => void }) {
   return <div className="load-state" role="alert">Не удалось загрузить данные. <Button variant="outline" onClick={retry}>Повторить</Button></div>
 }
 
-export function Details({ title, subtitle, close, children, wide = false }: {
-  title: string; subtitle: string; close: () => void; children: ReactNode; wide?: boolean
+export function Details({ title, subtitle, close, children, wide = false, busy = false }: {
+  title: string; subtitle: string; close: () => void; children: ReactNode; wide?: boolean; busy?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const heading = useId()
   useEffect(() => { ref.current?.showModal() }, [])
-  return <dialog ref={ref} className={wide ? "detail-dialog detail-wide" : "detail-dialog"} aria-labelledby="dialog-title" onClose={close}
-    onClick={(event) => { if (event.target === event.currentTarget) close() }}>
+  return <dialog ref={ref} className={wide ? "detail-dialog detail-wide" : "detail-dialog"} aria-labelledby={heading} onClose={close}
+    onCancel={(event) => { if (busy) event.preventDefault() }}
+    onClick={(event) => { if (!busy && event.target === event.currentTarget) close() }}>
     <div className="detail-inner">
-      <header><div><h2 id="dialog-title">{title}</h2><p>{subtitle}</p></div>
-        <Button size="icon" variant="ghost" aria-label="Закрыть" onClick={close}><X size={20} /></Button>
+      <header><div><h2 id={heading}>{title}</h2><p>{subtitle}</p></div>
+        <Button size="icon" variant="ghost" aria-label="Закрыть" onClick={close} disabled={busy}><X size={20} /></Button>
       </header>
       {children}
     </div>

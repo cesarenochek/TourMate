@@ -28,20 +28,21 @@ export function Records({ data, profile, kind }: { data: Workspace; profile: Pro
     setParams(current, { replace: true })
   }
   const status = params.get("status") ?? ""
-  const filtered = data[kind].filter((item) => (!status || item.status === status)
+  const filtered = data[kind].filter((item) => (!status || (status === "Черновик"
+    ? isTravelRequest(item) && item.confirmed === false : item.status === status))
     && `${item.client} ${item.destination}`.toLowerCase().includes(query.trim().toLowerCase()))
 
   return <>
     <PageTitle title={isRequests ? "Заявки" : "Диалоги"} summary={isRequests
-      ? "Карточки поездок и статус работы с клиентами."
+      ? "Черновики из переписок и подтверждённые заявки клиентов."
       : "История обращений клиентов из разных источников."}
-      actions={!isRequests && <Button onClick={() => setImporting(true)}><Plus size={17} />Импортировать переписку</Button>} />
+      actions={<Button onClick={() => setImporting(true)}><Plus size={17} />{isRequests ? "Новая заявка" : "Импортировать переписку"}</Button>} />
     <section className="surface directory">
       <div className="directory-controls">
         <SearchField value={query} change={setQuery} />
         <select aria-label="Статус" className="field-control" value={status}
           onChange={(event) => setParams(event.target.value ? { status: event.target.value } : {}, { replace: true })}>
-          <option value="">Все статусы</option><option>Новый</option><option>В работе</option><option>Готово КП</option>
+          <option value="">Все статусы</option>{isRequests ? <option>Черновик</option> : <option>Новый</option>}<option>В работе</option><option>Готово КП</option>
         </select>
       </div>
       {filtered.length > 0 ? <div className="table-scroll">
@@ -62,10 +63,7 @@ export function Records({ data, profile, kind }: { data: Workspace; profile: Pro
         </table>
       </div> : <Blank>Подходящих записей нет.</Blank>}
     </section>
-    {importing && <ImportDialog close={() => setImporting(false)} imported={(id) => {
-      setImporting(false)
-      setParams({ open: id }, { replace: true })
-    }} />}
+    {importing && <ImportDialog close={() => setImporting(false)} provider={data.ai_provider} />}
     {open && (isTravelRequest(open)
       ? typeof open.id === "string" ? <RequestWorkflow key={open.id} id={open.id} data={data} close={close} />
         : <Details title={open.client} subtitle={`Демонстрационная заявка № ${open.id}`} close={close}>

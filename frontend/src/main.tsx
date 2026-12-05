@@ -55,6 +55,13 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
     document.title = `${title} — TourMate`
   }, [title])
 
+  useEffect(() => {
+    if (!menu) return
+    const handleKey = (event: KeyboardEvent) => { if (event.key === "Escape") setMenu(false) }
+    window.addEventListener("keydown", handleKey)
+    return () => window.removeEventListener("keydown", handleKey)
+  }, [menu])
+
   return <div className="shell">
     {menu && <button className="menu-overlay" type="button" tabIndex={-1} aria-label="Закрыть меню" onClick={() => setMenu(false)} />}
     <aside className={`sidebar${menu ? " sidebar-open" : ""}`}>
@@ -65,7 +72,7 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
       <div className="agency-card"><span className="agency-icon"><Building2 size={17} /></span><span>
         <b>{profile.agency.name}</b><small>Турагентство</small></span></div>
       <nav aria-label="Основное меню">
-        {[{ heading: "Рабочее пространство", items: primary }, { heading: "Агентство", items: agency }].map(({ heading, items }) =>
+        {[{ heading: "Работа с клиентами", items: primary }, { heading: "Агентство", items: agency }].map(({ heading, items }) =>
           <div className="nav-group" key={heading}><p>{heading}</p>{items.map(({ to, label, icon: Icon }) =>
             <NavLink key={to} to={to} end={to === "/"} onClick={() => setMenu(false)}>
               <Icon size={18} strokeWidth={1.85} /><span>{label}</span>
@@ -86,7 +93,11 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
         <Button size="icon" variant="ghost" className="mobile-trigger" aria-label="Открыть меню" aria-expanded={menu}
           onClick={() => setMenu(!menu)}><Menu size={23} /></Button>
         <div className="breadcrumbs"><span>Рабочее пространство</span><ChevronRight size={15} /><strong>{title}</strong></div>
-        <div className="topbar-right"><span className="header-date">{today()}</span><span className="demo-tag"><i />Демо-режим</span></div>
+        <div className="topbar-right"><span className="header-date">{today()}</span>
+          {data.data && <span className={data.data.ai_provider === "openai" ? "mode-tag mode-openai" : "mode-tag"}>
+            <i />{data.data.ai_provider === "openai" ? "Анализ OpenAI" : "Демо-анализ"}
+          </span>}
+        </div>
       </header>
       <main className="main-content">
         {data.isPending ? <Loading /> : data.isError ? <ErrorState retry={() => void data.refetch()} /> :
