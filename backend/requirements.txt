@@ -1,0 +1,6 @@
+alembic==1.15.2
+fastapi==0.115.12
+psycopg[binary]==3.2.9
+pwdlib[argon2]==0.2.1
+SQLAlchemy==2.0.40
+uvicorn==0.34.2
