@@ -112,6 +112,7 @@ docker compose ps
 
 ## Остановка и частые вопросы
 
+- На macOS запустите Docker Desktop из папки «Программы» или командой `open -a Docker` и дождитесь запуска Docker Engine. Затем проверьте в терминале `docker --version` и `docker compose version`. Если появляется `command not found`, откройте настройки Docker Desktop и установите CLI-инструменты `docker` и `docker compose` в каталог из `PATH`. Если выбран `~/.docker/bin`, добавьте `export PATH="$HOME/.docker/bin:$PATH"` в `~/.zshrc` и откройте новый терминал.
 - Чтобы остановить приложение с сохранением заявок, выполните `docker compose down`. Для следующего запуска используйте `docker compose up -d --wait`.
 - Если порт `3000` занят, поменяйте `TOURMATE_PORT` в `.env`, например на `3001`. Повторите запуск и откройте [http://localhost:3001](http://localhost:3001).
 - Если сайт не открывается, проверьте `docker compose ps` и выполните `docker compose logs --tail=80 backend frontend`.
