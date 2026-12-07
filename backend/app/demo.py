@@ -28,10 +28,26 @@ REQUESTS = (
 )
 
 TOURS = (
-    {"id": 301, "country": "Турция", "resort": "Белек", "hotel": "Pine Bay Resort", "stars": 5, "nights": 7, "meal": "Всё включено", "price": 186000, "description": "Семейный отель рядом с пляжем, с бассейном и детским клубом."},
-    {"id": 302, "country": "ОАЭ", "resort": "Дубай", "hotel": "Dune & Marina", "stars": 4, "nights": 7, "meal": "Завтрак", "price": 198000, "description": "Отель у набережной с бассейном и удобным доступом к пляжу."},
-    {"id": 303, "country": "Мальдивы", "resort": "Северный Мале", "hotel": "Lagoon House", "stars": 5, "nights": 8, "meal": "Полупансион", "price": 395000, "description": "Виллы у лагуны, риф для снорклинга и трансфер на катере."},
-    {"id": 304, "country": "Египет", "resort": "Шарм-эш-Шейх", "hotel": "Coral Sand", "stars": 4, "nights": 7, "meal": "Всё включено", "price": 162000, "description": "Курорт с пологим входом в море и отдельной зоной для детей."},
+    {"id": 301, "country": "Турция", "resort": "Белек", "hotel": "Pine Bay Resort",
+     "stars": 5, "nights": 7, "meal": "Всё включено", "price": 186000,
+     "date_from": "2027-06-15", "date_to": "2027-06-22", "capacity": 4, "photo": "pine-bay.webp",
+     "description": "Семейный отель у пляжа с бассейном и детским клубом."},
+    {"id": 302, "country": "ОАЭ", "resort": "Дубай", "hotel": "Dune & Marina",
+     "stars": 4, "nights": 7, "meal": "Завтрак", "price": 198000,
+     "date_from": "2027-07-07", "date_to": "2027-07-14", "capacity": 3, "photo": "dune-marina.webp",
+     "description": "Отель у набережной с бассейном и удобным доступом к пляжу."},
+    {"id": 303, "country": "Мальдивы", "resort": "Северный Мале", "hotel": "Lagoon House",
+     "stars": 5, "nights": 8, "meal": "Полупансион", "price": 395000,
+     "date_from": "2027-06-14", "date_to": "2027-06-22", "capacity": 2, "photo": "lagoon-house.webp",
+     "description": "Виллы у лагуны, риф для снорклинга и трансфер на катере."},
+    {"id": 304, "country": "Египет", "resort": "Шарм-эш-Шейх", "hotel": "Coral Sand",
+     "stars": 4, "nights": 7, "meal": "Всё включено", "price": 162000,
+     "date_from": "2027-06-16", "date_to": "2027-06-23", "capacity": 4, "photo": "coral-sand.webp",
+     "description": "Курорт с пологим входом в море и отдельной зоной для детей."},
+    {"id": 305, "country": "Турция", "resort": "Сиде", "hotel": "Azure Dunes",
+     "stars": 5, "nights": 7, "meal": "Всё включено", "price": 209000,
+     "date_from": "2027-06-15", "date_to": "2027-06-22", "capacity": 4, "photo": "azure-dunes.webp",
+     "description": "Курорт на берегу с тихим семейным бассейном, садом и песчаным пляжем."},
 )
 
 PROPOSALS = (
@@ -65,7 +81,7 @@ def workspace(session: Session, user: User, *, fixtures: bool) -> dict:
         if conversation_id in conversations:
             requests[key] = dict(
                 **{k: v for k, v in conversations[conversation_id].items() if k != "id"},
-                id=key, adults=adults, children=children, budget=budget,
+                id=key, conversation_id=conversation_id, adults=adults, children=children, budget=budget,
                 departure=departure, duration=duration,
             )
 

@@ -68,14 +68,14 @@ def list_records(session: Session, user: User) -> tuple[list[dict], list[dict], 
         if travel:
             children = fields.get("children")
             duration = fields.get("duration")
-            requests.append(dict(**common, id=travel.id, adults=fields.get("adults"),
+            requests.append(dict(**common, id=travel.id, conversation_id=conversation.id, adults=fields.get("adults"),
                                  children=len(children) if children is not None else None,
                                  budget=fields.get("budget_max"), currency=fields.get("currency"),
                                  departure=fields.get("departure_city"), duration=f"{duration} ноч." if duration else None,
                                  confirmed=travel.confirmed))
     return conversations, requests, [
         dict(id=item.id, title=item.title, date=item.created_on.isoformat(), owner=owner, client=conversation.client,
-             price=item.price, destination="Уточняется", downloadable=True)
+             price=item.price, destination=item.title.removeprefix("Предложение · "), downloadable=True)
         for item, conversation, owner in proposals
     ]
 

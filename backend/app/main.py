@@ -1,10 +1,13 @@
 import hashlib
+import mimetypes
 import secrets
 import time
 from collections.abc import Iterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.staticfiles import StaticFiles
 from pwdlib import PasswordHash
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
@@ -75,11 +78,16 @@ def create_app(settings: Settings | None = None, provider: AIProvider | None = N
         return user
 
     api.include_router(create_workflow_router(db, current_user, ai))
+    mimetypes.add_type("image/webp", ".webp")
+    api.mount("/api/tour-photos", StaticFiles(directory=Path(__file__).with_name("tour_photos")), name="tour-photos")
 
     @api.middleware("http")
     async def cache_control(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith("/api/"):
+        path = request.url.path
+        if path.startswith("/api/tour-photos/") and response.status_code in {200, 304}:
+            response.headers["Cache-Control"] = "public, max-age=3600"
+        elif path.startswith("/api/"):
             response.headers["Cache-Control"] = "no-store"
         return response
 

@@ -165,3 +165,16 @@ def test_concurrent_analysis_cannot_overspend(database_url):
         data = client.get("/api/workspace").json()
         assert data["quota"]["ai_used"] == 2200
         assert sum(isinstance(item["id"], str) for item in data["requests"]) == 1
+
+
+def test_illustrated_catalog_exposes_only_demo_assets(client):
+    login(client)
+    catalog = client.get("/api/workspace").json()["tours"]
+    assert {301, 302, 303, 304}.issubset({tour["id"] for tour in catalog})
+    for tour in catalog:
+        assert tour["date_from"] < tour["date_to"]
+        assert tour["capacity"] > 0
+        photo = client.get(f"/api/tour-photos/{tour['photo']}")
+        assert photo.status_code == 200
+        assert photo.headers["content-type"] == "image/webp"
+        assert photo.content[8:12] == b"WEBP"

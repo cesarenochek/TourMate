@@ -23,11 +23,12 @@ export type Conversation = {
 }
 export type TravelRequest = Conversation & {
   adults: number | null; children: number | null; budget: number | null; departure: string | null
-  duration: string | null; confirmed?: boolean; currency?: string | null
+  duration: string | null; confirmed?: boolean; currency?: string | null; conversation_id: number | string
 }
 export type Tour = {
   id: number; country: string; resort: string; hotel: string; stars: number;
   nights: number; meal: string; price: number; description: string
+  date_from: string; date_to: string; capacity: number; photo: string
 }
 export type Proposal = {
   id: number | string; title: string; client: string; destination: string; date: string; price: number; owner: string; downloadable?: boolean
@@ -106,9 +107,13 @@ export const json = (method: "POST" | "PUT", payload: unknown): RequestInit => (
   method, body: JSON.stringify(payload),
 })
 
-export async function downloadPdf(id: string) {
+export async function proposalPdf(id: string) {
   const response = await request(`/proposals/${id}/pdf`)
-  const blob = URL.createObjectURL(await response.blob())
+  return response.blob()
+}
+
+export async function downloadPdf(id: string) {
+  const blob = URL.createObjectURL(await proposalPdf(id))
   const link = document.createElement("a")
   link.href = blob
   link.download = `tourmate-${id}.pdf`
@@ -120,4 +125,15 @@ export async function downloadPdf(id: string) {
 
 export function clearPrivateQueries(client: QueryClient) {
   client.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== "me" && queryKey[0] !== "config" })
+}
+
+export type ConversationDetail = {
+  messages: { text: string; author: string | null; date: string | null }[]
+  request_id: string | null
+  editable: boolean
+  confirmed: boolean
+}
+
+export function tourPhoto(tour: Tour) {
+  return `/api/tour-photos/${tour.photo}`
 }

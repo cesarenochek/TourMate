@@ -1,6 +1,12 @@
+from base64 import b64encode
+from datetime import date
+from pathlib import Path
+
 from jinja2 import Environment, PackageLoader, select_autoescape
 
 from .travel_schema import TripFields
+
+TOUR_PHOTOS = Path(__file__).with_name("tour_photos")
 
 TEMPLATE = Environment(
     loader=PackageLoader("app", "templates"), autoescape=select_autoescape(("html",)),
@@ -38,8 +44,14 @@ def render_proposal(*, title, client, agency, manager, fields: TripFields, tours
         trip.append(("Бюджет", " — ".join(budgets) + (f" {fields.currency}" if fields.currency else "")))
     if fields.hotel_preferences:
         trip.append(("Отель", fields.hotel_preferences))
+    offers = []
+    for tour in tours:
+        photo = TOUR_PHOTOS / Path(tour["photo"]).name
+        image = b64encode(photo.read_bytes()).decode("ascii") if photo.is_file() else None
+        dates = " — ".join(date_label(date.fromisoformat(tour[key])) for key in ("date_from", "date_to"))
+        offers.append({**tour, "image": image, "dates": dates})
     content = TEMPLATE.render(
         title=title, client=client, agency=agency, manager=manager, trip=trip,
-        tours=tours, comment=comment, created_on=date_label(created_on), money=money,
+        tours=offers, comment=comment, created_on=date_label(created_on), money=money,
     )
     return HTML(string=content).write_pdf()

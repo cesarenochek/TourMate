@@ -3,35 +3,48 @@ import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
 import {
-  Building2, ChevronRight, ClipboardList, CreditCard, FileText, LayoutDashboard,
-  LogOut, Map, Menu, MessageSquare, Settings as SettingsIcon, X,
+  Building2, ClipboardList, CreditCard, FileText, LayoutDashboard, LogOut, Menu, MessageSquare,
+  PanelLeftClose, PanelLeftOpen, Settings as SettingsIcon, X,
 } from "lucide-react"
 import { Avatar, Brand, ErrorState, Loading } from "@/components/common"
 import { Button } from "@/components/ui/button"
 import { Dashboard } from "@/pages/dashboard"
 import { Login } from "@/pages/login"
-import { Plans, Proposals, Records, Settings, Tours } from "@/pages/workspace-pages"
+import { PlanComparison, Plans, Settings } from "@/pages/administration"
+import { Conversations } from "@/pages/conversations"
+import { Requests, RequestWorkspace } from "@/pages/requests"
+import { Proposals } from "@/pages/proposals"
+import { Tours } from "@/pages/tours"
 import { api, ApiError, clearPrivateQueries, previewSession, type Profile, type Workspace } from "@/lib/api"
 import { today } from "@/lib/format"
 import "@fontsource-variable/manrope"
 import "./index.css"
+import "./workspace.css"
 
 const primary = [
   { to: "/", label: "Обзор", icon: LayoutDashboard },
   { to: "/conversations", label: "Диалоги", icon: MessageSquare },
   { to: "/requests", label: "Заявки", icon: ClipboardList },
-  { to: "/tours", label: "Подбор туров", icon: Map },
   { to: "/proposals", label: "Коммерческие предложения", icon: FileText },
 ]
 const agency = [
-  { to: "/plans", label: "Тарифы и лимиты", icon: CreditCard },
+  { to: "/plans", label: "Тариф и лимиты", icon: CreditCard },
   { to: "/settings", label: "Настройки", icon: SettingsIcon },
 ]
 
+function readCollapsed() {
+  try {
+    return localStorage.getItem("tourmate-sidebar-collapsed") === "true"
+  } catch {
+    return false
+  }
+}
+
 function WorkspaceShell({ profile }: { profile: Profile }) {
-  const location = useLocation()
+  const { pathname } = useLocation()
   const queryClient = useQueryClient()
   const [menu, setMenu] = useState(false)
+  const [collapsed, setCollapsed] = useState(readCollapsed)
   const data = useQuery({ queryKey: ["workspace", profile.id], queryFn: () => api<Workspace>("/workspace") })
   useEffect(() => {
     if (data.error instanceof ApiError && data.error.status === 401) {
@@ -48,13 +61,13 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
       queryClient.setQueryData(["me"], null)
     },
   })
-  const title = [...primary, ...agency].find((item) => item.to === location.pathname)?.label ?? "Обзор"
+  const title = [...primary, ...agency, { to: "/tours", label: "Каталог туров" }, { to: "/profile", label: "Профиль" }, { to: "/plans/compare", label: "Сравнение тарифов" }]
+    .find((item) => item.to === pathname)?.label ?? (pathname.startsWith("/requests/") ? "Заявка" : "Обзор")
   const role = profile.role === "admin" ? "Руководитель" : "Менеджер"
+  const workspace = data.data
 
-  useEffect(() => {
-    document.title = `${title} — TourMate`
-  }, [title])
-
+  useEffect(() => { document.title = `${title} — TourMate` }, [title])
+  useEffect(() => { window.scrollTo({ top: 0 }) }, [pathname])
   useEffect(() => {
     if (!menu) return
     const handleKey = (event: KeyboardEvent) => { if (event.key === "Escape") setMenu(false) }
@@ -62,26 +75,37 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
     return () => window.removeEventListener("keydown", handleKey)
   }, [menu])
 
-  return <div className="shell">
+  function toggle() {
+    const next = !collapsed
+    setCollapsed(next)
+    try { localStorage.setItem("tourmate-sidebar-collapsed", String(next)) } catch {
+      // The control remains usable if storage is unavailable.
+    }
+  }
+
+  return <div className={`shell${collapsed ? " shell-collapsed" : ""}`}>
     {menu && <button className="menu-overlay" type="button" tabIndex={-1} aria-label="Закрыть меню" onClick={() => setMenu(false)} />}
-    <aside className={`sidebar${menu ? " sidebar-open" : ""}`}>
+    <aside className={`sidebar${menu ? " sidebar-open" : ""}`} id="workspace-sidebar">
       <div className="sidebar-brand">
         <Link to="/" onClick={() => setMenu(false)} aria-label="TourMate — обзор"><Brand /></Link>
         <Button size="icon" variant="ghost" className="mobile-close" aria-label="Закрыть меню" onClick={() => setMenu(false)}><X size={20} /></Button>
       </div>
-      <div className="agency-card"><span className="agency-icon"><Building2 size={17} /></span><span>
-        <b>{profile.agency.name}</b><small>Турагентство</small></span></div>
-      <nav aria-label="Основное меню">
-        {[{ heading: "Работа с клиентами", items: primary }, { heading: "Агентство", items: agency }].map(({ heading, items }) =>
-          <div className="nav-group" key={heading}><p>{heading}</p>{items.map(({ to, label, icon: Icon }) =>
-            <NavLink key={to} to={to} end={to === "/"} onClick={() => setMenu(false)}>
-              <Icon size={18} strokeWidth={1.85} /><span>{label}</span>
-            </NavLink>)}</div>)}
+      <div className="agency-card" title={profile.agency.name}><span className="agency-icon"><Building2 size={17} /></span>
+        <span className="sidebar-copy"><b>{profile.agency.name}</b><small>Турагентство</small></span></div>
+      <nav className="nav-group" aria-label="Основное меню">
+        {primary.map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} end={to === "/"} title={label} aria-label={label}
+          onClick={() => setMenu(false)}><Icon size={19} strokeWidth={1.8} /><span className="sidebar-copy">{label}</span></NavLink>)}
       </nav>
       <div className="sidebar-bottom">
-        {logout.isError && <p className="form-error" role="alert">Выход не выполнен. Попробуйте ещё раз.</p>}
+        <nav className="nav-group" aria-label="Агентство и тарифы">
+          {agency.map(({ to, label, icon: Icon }) => <NavLink key={to} to={to} title={label} aria-label={label}
+            onClick={() => setMenu(false)}><Icon size={19} strokeWidth={1.8} /><span className="sidebar-copy">{label}</span></NavLink>)}
+        </nav>
+        {logout.isError && <p className="form-error" role="alert">Выход не выполнен.</p>}
         <div className="account">
-          <Avatar name={profile.name} /><span><b>{profile.name}</b><small>{role}</small></span>
+          <NavLink to="/profile" title="Профиль" aria-label="Профиль" onClick={() => setMenu(false)}>
+            <Avatar name={profile.name} /><span className="sidebar-copy"><b>{profile.name}</b><small>{role}</small></span>
+          </NavLink>
           <Button size="icon" variant="ghost" aria-label="Выйти" title="Выйти" onClick={() => logout.mutate()} disabled={logout.isPending}>
             <LogOut size={18} />
           </Button>
@@ -90,25 +114,33 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
     </aside>
     <div className="workspace-main">
       <header className="topbar">
-        <Button size="icon" variant="ghost" className="mobile-trigger" aria-label="Открыть меню" aria-expanded={menu}
-          onClick={() => setMenu(!menu)}><Menu size={23} /></Button>
-        <div className="breadcrumbs"><span>Рабочее пространство</span><ChevronRight size={15} /><strong>{title}</strong></div>
+        <div className="topbar-start">
+          <Button size="icon" variant="ghost" className="desktop-toggle" aria-label={collapsed ? "Развернуть меню" : "Свернуть меню"}
+            aria-controls="workspace-sidebar" aria-expanded={!collapsed} onClick={toggle}>
+            {collapsed ? <PanelLeftOpen size={19} /> : <PanelLeftClose size={19} />}
+          </Button>
+          <Button size="icon" variant="ghost" className="mobile-trigger" aria-label="Открыть меню" aria-controls="workspace-sidebar" aria-expanded={menu}
+            onClick={() => setMenu(!menu)}><Menu size={21} /></Button>
+          <span className="topbar-title">{title}</span>
+        </div>
         <div className="topbar-right"><span className="header-date">{today()}</span>
-          {data.data && <span className={data.data.ai_provider === "openai" ? "mode-tag mode-openai" : "mode-tag"}>
-            <i />{data.data.ai_provider === "openai" ? "Анализ OpenAI" : "Демо-анализ"}
-          </span>}
+          {workspace && <span className={`mode-tag${workspace.ai_provider === "openai" ? " mode-openai" : ""}`}>
+            <i />{workspace.ai_provider === "openai" ? "Анализ OpenAI" : "Демо-анализ"}</span>}
         </div>
       </header>
       <main className="main-content">
         {data.isPending ? <Loading /> : data.isError ? <ErrorState retry={() => void data.refetch()} /> :
           <Routes>
             <Route index element={<Dashboard profile={profile} data={data.data} />} />
-            <Route path="/conversations" element={<Records key="conversations" profile={profile} data={data.data} kind="conversations" />} />
-            <Route path="/requests" element={<Records key="requests" profile={profile} data={data.data} kind="requests" />} />
+            <Route path="/conversations" element={<Conversations data={data.data} />} />
+            <Route path="/requests" element={<Requests profile={profile} data={data.data} />} />
+            <Route path="/requests/:id" element={<RequestWorkspace profile={profile} data={data.data} />} />
             <Route path="/tours" element={<Tours data={data.data} />} />
             <Route path="/proposals" element={<Proposals data={data.data} />} />
-            <Route path="/plans" element={<Plans data={data.data} />} />
+            <Route path="/plans" element={<Plans data={data.data} profile={profile} />} />
+            <Route path="/plans/compare" element={<PlanComparison data={data.data} />} />
             <Route path="/settings" element={<Settings profile={profile} />} />
+            <Route path="/profile" element={<Settings profile={profile} showProfile />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>}
       </main>

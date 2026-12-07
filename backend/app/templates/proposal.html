@@ -4,21 +4,22 @@
   <meta charset="utf-8">
   <title>{{ title }}</title>
   <style>
-    @page { size: A4; margin: 18mm; @bottom-right { content: counter(page); color: #64748b; font-size: 9pt } }
-    body { font: 10.5pt "DejaVu Sans", sans-serif; color: #192946; line-height: 1.45; }
-    header { background: #193766; color: #fff; padding: 8mm; border-radius: 4mm; }
-    h1 { font-size: 23pt; margin: 3mm 0; line-height: 1.17; }
-    h2 { font-size: 15pt; margin: 5mm 0 2mm; }
-    p { margin: 2mm 0; }
-    table { width: 100%; margin-top: 3mm; border-collapse: collapse; }
-    th, td { padding: 2mm 3mm; border-bottom: 1px solid #e1e9f4; text-align: left; }
-    th { width: 37%; color: #526785; font-weight: normal; }
-    .offer { border: 1px solid #dce5f4; border-radius: 3mm; padding: 4mm 5mm; margin-bottom: 3mm; break-inside: avoid; }
-    .offer h3 { margin: 0 0 1mm; }
-    .price { color: #174eae; font-size: 13pt; font-weight: bold; }
-    .muted { color: #526785; font-size: 9pt; }
+    @page { size: A4; margin: 15mm; @bottom-right { content: counter(page); color: #5b6d84; font-size: 9pt } }
+    body { font: 10pt "DejaVu Sans", sans-serif; color: #172b4d; line-height: 1.45; }
+    header { background: #eaf3ff; border-top: 2mm solid #1169e8; padding: 8mm; border-radius: 2mm; }
+    h1 { font-size: 24pt; margin: 2mm 0; line-height: 1.16; }
+    h2 { font-size: 14pt; margin: 5mm 0 2mm; }
+    p { margin: 1.5mm 0; }
+    .trip { columns: 2; column-gap: 8mm; margin: 0 0 5mm; padding: 3mm 0; border-bottom: 1px solid #e1e9f4; }
+    .trip div { break-inside: avoid; margin: 1mm 0; }
+    .trip span, .muted { color: #506782; font-size: 9pt; }
+    .offer { display: flex; gap: 5mm; align-items: flex-start; border: 1px solid #dfe8f3; border-radius: 3mm; padding: 3mm; margin-bottom: 3mm; break-inside: avoid; }
+    .offer img { width: 43mm; height: 33mm; object-fit: cover; border-radius: 2mm; }
+    .offer-body { flex: 1; }
+    .offer h3 { margin: 0 0 1mm; font-size: 12pt; }
+    .price { color: #1056b0; font-size: 13pt; font-weight: bold; }
     .comment { white-space: pre-wrap; overflow-wrap: anywhere; }
-    footer { border-top: 1px solid #dce5f4; margin: 6mm 0 0; padding-top: 3mm; break-inside: avoid; }
+    footer { border-top: 1px solid #dfe8f3; margin-top: 5mm; padding-top: 3mm; break-inside: avoid; }
   </style>
 </head>
 <body>
@@ -28,22 +29,26 @@
     <div>Клиент · {{ client }}</div>
   </header>
   <h2>Параметры поездки</h2>
-  <table>
-    {% for label, value in trip %}<tr><th>{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}
-  </table>
+  <div class="trip">
+    {% for label, value in trip %}<div><span>{{ label }}</span><br>{{ value }}</div>{% endfor %}
+  </div>
   <h2>Варианты отдыха</h2>
   {% for tour in tours %}
     <article class="offer">
-      <h3>{{ tour.hotel }} · {{ tour.stars }}★</h3>
-      <p>{{ tour.country }}, {{ tour.resort }} · {{ tour.nights }} ноч. · {{ tour.meal }}</p>
-      <p>{{ tour.description }}</p>
-      <p class="price">{{ money(tour.price) }}</p>
+      {% if tour.image %}<img src="data:image/webp;base64,{{ tour.image }}" alt="Иллюстрация к туру">{% endif %}
+      <div class="offer-body">
+        <h3>{{ tour.hotel }} · {{ tour.stars }}★</h3>
+        <p>{{ tour.country }}, {{ tour.resort }} · {{ tour.meal }}</p>
+        <p>{{ tour.dates }} · {{ tour.nights }} ноч.</p>
+        <p>{{ tour.description }}</p>
+        <p class="price">{{ money(tour.price) }}</p>
+      </div>
     </article>
   {% endfor %}
   {% if comment %}<h2>Комментарий менеджера</h2><p class="comment">{{ comment }}</p>{% endif %}
   <footer>
     <p><strong>{{ manager.name }}</strong> · {{ manager.email }} · {{ agency.phone }}</p>
-    <p class="muted">Демонстрационные туры и цены. Проверка наличия и бронирование не предусмотрены.</p>
+    <p class="muted">Демонстрационные туры, цены и иллюстрации. Наличие мест требует проверки.</p>
   </footer>
 </body>
 </html>
