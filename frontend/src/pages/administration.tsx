@@ -10,7 +10,7 @@ const allowance = (value: number | null) => value === null ? "Индивидуа
 
 export function Plans({ data, profile }: { data: Workspace; profile: Profile }) {
   const [packages, setPackages] = useState(false)
-  const demo = profile.agency.email.endsWith(".test")
+  const demo = profile.is_demo
   const mailto = `mailto:${profile.agency.email}?subject=${encodeURIComponent("Дополнительный пакет TourMate")}`
   return <>
     <PageTitle title="Тариф и лимиты" summary="Остаток операций за текущий месяц." />

@@ -5,6 +5,7 @@ export type Profile = {
   name: string
   email: string
   role: "admin" | "manager"
+  is_demo: boolean
   agency: { name: string; email: string; phone: string }
 }
 

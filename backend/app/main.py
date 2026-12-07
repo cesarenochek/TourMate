@@ -38,7 +38,7 @@ def digest(token: str) -> str:
 
 def public_profile(user: User, agency: Agency) -> dict:
     return {
-        "id": user.id, "name": user.name, "email": user.email, "role": user.role,
+        "id": user.id, "name": user.name, "email": user.email, "role": user.role, "is_demo": user.is_demo,
         "agency": {"name": agency.name, "email": agency.email, "phone": agency.phone},
     }
 

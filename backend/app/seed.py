@@ -15,18 +15,28 @@ DEMO_USERS = (
 
 
 def seed_demo(session: Session):
-    if session.get(Agency, 1) is None:
-        session.add(Agency(id=1, name="НИУ ВШЭ - Travel", email="hello@hse.travel", phone="+7 495 000-01-00"))
-    if session.get(Agency, 2) is None:
-        session.add(Agency(id=2, name="НИУ ВШЭ - Tours", email="hello@hse.tours", phone="+7 812 000-02-00"))
+    for agency_id, name, email, phone, previous_email in (
+        (1, "НИУ ВШЭ - Travel", "hello@hse.travel", "+7 495 000-01-00", "hello@atlas.test"),
+        (2, "НИУ ВШЭ - Tours", "hello@hse.tours", "+7 812 000-02-00", "hello@sever.test"),
+    ):
+        agency = session.get(Agency, agency_id)
+        if agency is None:
+            session.add(Agency(id=agency_id, name=name, email=email, phone=phone))
+        elif agency.email == previous_email:
+            agency.name = name
+            agency.email = email
     session.flush()
     password_hasher = PasswordHash.recommended()
     for user_id, agency_id, name, email, role, plan in DEMO_USERS:
-        if session.get(User, user_id) is None:
+        user = session.get(User, user_id)
+        if user is None:
             session.add(User(
                 id=user_id, agency_id=agency_id, name=name, email=email, role=role,
                 plan=plan, password_hash=password_hasher.hash(DEMO_PASSWORD), is_demo=True,
             ))
+        elif user.is_demo and user.agency_id == agency_id:
+            user.name = name
+            user.email = email
     session.commit()
 
 

@@ -64,9 +64,9 @@ export function Login() {
         </form>
         {config.data?.demo_mode && <div className="demo-accounts">
           <h2>Демоаккаунты</h2>
-          <Button variant="outline" onClick={() => login.mutate({ email: "manager@tourmate.test", password: examplePassword })}
+          <Button variant="outline" onClick={() => login.mutate({ email: "manager@hse.travel", password: examplePassword })}
             disabled={login.isPending}>Войти как менеджер</Button>
-          <Button variant="outline" onClick={() => login.mutate({ email: "admin@tourmate.test", password: examplePassword })}
+          <Button variant="outline" onClick={() => login.mutate({ email: "admin@hse.travel", password: examplePassword })}
             disabled={login.isPending}>Войти как руководитель</Button>
         </div>}
       </section>

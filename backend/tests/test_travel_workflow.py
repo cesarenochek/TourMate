@@ -13,14 +13,17 @@ from app.config import Settings
 from app.db import make_engine
 from app.main import create_app
 from app.models import UsageEvent, UsagePeriod
-from app.seed import DEMO_PASSWORD
+from app.seed import DEMO_PASSWORD, DEMO_USERS
 from app.usage import current_month
 
 SAMPLE = "Турция, вылет из Москвы. 2 взрослых, ребёнку 7 лет. На 7 ночей с 2027-06-15 по 2027-06-22. Бюджет до 220 000 ₽, всё включено."
 
 
-def login(client, user="manager"):
-    assert client.post("/api/login", json={"email": f"{user}@tourmate.test", "password": DEMO_PASSWORD}).status_code == 200
+DEMO_EMAILS = {user_id: email for user_id, _, _, email, _, _ in DEMO_USERS}
+
+
+def login(client, user_id=1):
+    assert client.post("/api/login", json={"email": DEMO_EMAILS[user_id], "password": DEMO_PASSWORD}).status_code == 200
 
 
 def import_text(client):
@@ -99,12 +102,12 @@ def test_analysis_edit_pdf_download_and_personal_usage(client, database_url, mon
     assert client.post(f"/api/requests/{trip_id}/proposals", json=payload).status_code == 409
     engine.dispose()
 
-    for name in ("ilya", "olga"):
-        login(client, name)
+    for user_id in (3, 4):
+        login(client, user_id)
         assert client.get(f"/api/conversations/{conversation}").status_code == 404
         assert client.get(f"/api/requests/{trip_id}").status_code == 404
         assert client.get(f"/api/proposals/{pdf_id}/pdf").status_code == 404
-    login(client, "admin")
+    login(client, 2)
     assert client.get(f"/api/requests/{trip_id}").json()["editable"] is False
     assert client.get(f"/api/proposals/{pdf_id}/pdf").content == document.content
     assert client.post(f"/api/requests/{trip_id}/proposals", json=payload).status_code == 404
