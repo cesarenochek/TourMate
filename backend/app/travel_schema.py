@@ -9,8 +9,12 @@ Age = Annotated[int, Field(ge=0, le=17)]
 MissingField = Literal[
     "destination", "departure_city", "date_from", "date_to", "duration",
     "adults", "children", "budget_min", "budget_max", "currency", "meal_type",
-    "hotel_preferences", "vacation_type", "additional_preferences",
+    "hotel_preferences", "vacation_type", "additional_preferences", "hotel_category",
+    "alternative_destinations", "required_features", "preferred_features", "restrictions",
 ]
+
+
+Feature = Literal["пляж рядом", "бассейн", "детский клуб", "детский бассейн", "пологий вход", "трансфер"]
 
 
 class TripFields(BaseModel):
@@ -31,6 +35,12 @@ class TripFields(BaseModel):
     vacation_type: ShortText | None
     additional_preferences: Annotated[str, Field(max_length=1000)] | None
 
+    alternative_destinations: Annotated[list[ShortText], Field(max_length=5)] | None = None
+    hotel_category: Annotated[int, Field(ge=1, le=5)] | None = None
+    required_features: Annotated[list[Feature], Field(max_length=6)] | None = None
+    preferred_features: Annotated[list[Feature], Field(max_length=6)] | None = None
+    restrictions: Annotated[list[ShortText], Field(max_length=12)] | None = None
+
     @model_validator(mode="after")
     def validate_ranges(self):
         if self.date_from is not None and self.date_to is not None and self.date_from > self.date_to:
@@ -41,7 +51,7 @@ class TripFields(BaseModel):
 
 
 class Analysis(TripFields):
-    missing_fields: Annotated[list[MissingField], Field(max_length=14)]
+    missing_fields: Annotated[list[MissingField], Field(max_length=19)]
     questions: Annotated[list[ShortText], Field(max_length=12)]
 
 
@@ -51,6 +61,13 @@ class ConversationImport(BaseModel):
     client: Annotated[str, Field(max_length=160)] = ""
     source: Literal["Текст", "TXT", "Telegram"]
     content: Annotated[str, Field(min_length=1, max_length=MAX_IMPORT_LENGTH)]
+    channel: Literal["Telegram", "WhatsApp", "Почта", "Другое"] | None = None
+
+    @model_validator(mode="after")
+    def require_client(self):
+        if self.source != "Telegram" and not self.client:
+            raise ValueError("Введите имя клиента.")
+        return self
 
 
 class ConfirmRequest(BaseModel):

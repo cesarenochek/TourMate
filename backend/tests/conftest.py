@@ -10,6 +10,7 @@ from app.config import Settings
 from app.db import make_engine
 from app.main import create_app
 from app.seed import seed_demo
+from fake_ai import MockAIProvider
 
 
 @pytest.fixture
@@ -29,5 +30,5 @@ def database_url(tmp_path):
 
 @pytest.fixture
 def client(database_url):
-    with TestClient(create_app(Settings(database_url=database_url))) as test_client:
+    with TestClient(create_app(Settings(database_url=database_url), provider=MockAIProvider())) as test_client:
         yield test_client

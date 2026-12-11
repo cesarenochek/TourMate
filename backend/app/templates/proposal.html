@@ -47,7 +47,7 @@
   {% endfor %}
   {% if comment %}<h2>Комментарий менеджера</h2><p class="comment">{{ comment }}</p>{% endif %}
   <footer>
-    <p><strong>{{ manager.name }}</strong> · {{ manager.email }} · {{ agency.phone }}</p>
+    <p><strong>{{ manager.name }}</strong> · {{ manager.email }}{% if agency.phone %} · {{ agency.phone }}{% endif %}</p>
     <p class="muted">Демонстрационные туры, цены и иллюстрации. Наличие мест требует проверки.</p>
   </footer>
 </body>

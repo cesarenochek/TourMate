@@ -7,3 +7,7 @@ node_modules/
 dist/
 *.tsbuildinfo
 .DS_Store
+
+# Local secrets and environment variants
+.env.*
+!.env.example

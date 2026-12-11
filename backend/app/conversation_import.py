@@ -45,4 +45,7 @@ def parse_import(payload: ConversationImport) -> tuple[str, list[dict]]:
     if not messages:
         raise ValueError("В экспорте нет текстовых сообщений.")
     name = document.get("name")
-    return payload.client or (name[:160].strip() if isinstance(name, str) else "") or "Клиент", messages
+    client = payload.client or (name[:160].strip() if isinstance(name, str) else "")
+    if not client:
+        raise ValueError("Введите имя клиента.")
+    return client, messages

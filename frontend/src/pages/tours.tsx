@@ -43,7 +43,7 @@ function TourCard({ tour, reasons, selection, show }: {
   return <article className={`tour-card surface${selected ? " tour-selected" : ""}`}>
     <img className="tour-image" src={tourPhoto(tour)} alt={`Иллюстрация к туру ${tour.hotel}`} loading="lazy" />
     <div className="tour-copy">
-      <p className="tour-location"><MapPin size={14} />{tour.country} · {tour.resort}</p>
+      <p className="tour-location"><MapPin size={14} />{tour.country} · {tour.resort} · вылет из {tour.departure_city}</p>
       <h3>{tour.hotel} <span className="tour-stars"><Star size={13} fill="currentColor" />{tour.stars}</span></h3>
       <p className="tour-dates"><CalendarDays size={14} />{shortDate(tour.date_from)} — {shortDate(tour.date_to)} · {tour.nights} ноч.</p>
       <p className="tour-meal">{tour.meal}</p>
@@ -93,14 +93,14 @@ export function TourSearch({ tours, fields, selection }: { tours: Tour[]; fields
   const [pending, transition] = useTransition()
   const meals = [...new Set(tours.map((tour) => tour.meal))]
   const results = tours.filter((tour) =>
-    matchesDestination(tour, criteria.destination)
+    (selection || (matchesDestination(tour, criteria.destination)
     && (!criteria.from || tour.date_from >= criteria.from)
     && (!criteria.to || tour.date_to <= criteria.to)
     && (!criteria.guests || tour.capacity >= Number(criteria.guests))
-    && (!criteria.budget || tour.price <= Number(criteria.budget))
+    && (!criteria.budget || tour.price <= Number(criteria.budget))))
     && (!meal || meal === tour.meal)
     && (!stars || Number(stars) === tour.stars))
-  results.sort((first, second) => sort === "low" ? first.price - second.price : sort === "high" ? second.price - first.price :
+  results.sort((first, second) => sort === "low" ? first.price - second.price : sort === "high" ? second.price - first.price : selection ? 0 :
     matchingReasons(second, criteria, fields).length - matchingReasons(first, criteria, fields).length || first.price - second.price)
   const selected = selection?.ids ?? []
 
@@ -116,12 +116,12 @@ export function TourSearch({ tours, fields, selection }: { tours: Tour[]; fields
     setStars("")
   }
 
-  if (!tours.length) return <div className="surface"><Blank title="Подбор доступен с тарифа Pro">
+  if (!tours.length && !selection) return <div className="surface"><Blank title="Подбор доступен с тарифа Pro">
     <Link to="/plans" className="text-link">Посмотреть тарифы <ArrowRight size={16} /></Link>
   </Blank></div>
 
   return <div className="tour-search">
-    <form className="search-bar surface" onSubmit={search}>
+    {!selection && <form className="search-bar surface" onSubmit={search}>
       <label className="field search-destination">Направление<input value={values.destination} placeholder="Страна или курорт"
         onChange={(event) => setValues({ ...values, destination: event.target.value })} /></label>
       <label className="field">Даты от<input type="date" value={values.from} max={values.to || undefined}
@@ -133,10 +133,10 @@ export function TourSearch({ tours, fields, selection }: { tours: Tour[]; fields
       <label className="field">Бюджет до, ₽<input type="number" step={1} min={0} placeholder="Любой" value={values.budget}
         onChange={(event) => setValues({ ...values, budget: event.target.value })} /></label>
       <Button type="submit" disabled={pending}><Search size={17} />Найти туры</Button>
-    </form>
+    </form>}
     <div className="tour-toolbar">
       <div aria-live="polite">{pending ? <Working>Подбираем подходящие варианты…</Working>
-        : <><h2>Найдено {results.length}</h2><p className="form-hint">Демонстрационные предложения</p></>}</div>
+        : <><h2>Найдено {results.length}</h2><p className="form-hint">Тестовый каталог · без бронирования</p></>}</div>
       <div className="toolbar">
         <select className="control" aria-label="Питание" value={meal} onChange={(event) => setMeal(event.target.value)}>
           <option value="">Любое питание</option>{meals.map((name) => <option key={name}>{name}</option>)}
@@ -150,9 +150,9 @@ export function TourSearch({ tours, fields, selection }: { tours: Tour[]; fields
       </div>
     </div>
     {results.length ? <div className="tour-results">{results.map((tour) => <TourCard key={tour.id} tour={tour}
-      reasons={matchingReasons(tour, criteria, fields)} selection={selection} show={() => setDetail(tour)} />)}</div>
-      : <div className="surface"><Blank title="Подходящих туров не найдено">Попробуйте другие даты или расширьте условия.
-        <div><Button variant="outline" onClick={clear}>Сбросить фильтры</Button></div></Blank></div>}
+      reasons={selection ? ["По условиям заявки", ...(tour.matched_preferences ?? [])] : matchingReasons(tour, criteria, fields)} selection={selection} show={() => setDetail(tour)} />)}</div>
+      : <div className="surface"><Blank title="Подходящих туров не найдено">{selection && !tours.length ? "Проверьте даты, вылет, бюджет и обязательные условия в заявке."
+        : <>Измените фильтры списка.<div><Button variant="outline" onClick={clear}>Сбросить фильтры</Button></div></>}</Blank></div>}
     {selection && selected.length > 0 && <div className="selection-bar" aria-live="polite">
       <strong>Выбрано {selected.length} из 6</strong>
       <div className="toolbar">

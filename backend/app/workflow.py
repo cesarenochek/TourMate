@@ -1,68 +1,96 @@
-from uuid import uuid4
+import json
+import logging
+from datetime import datetime
+from hashlib import sha256
+from time import perf_counter, time
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
+from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, defer
 
 from .ai import AIProvider, AIUnavailable
+from .catalog import catalog, missing_search
 from .conversation_import import parse_import
-from .demo import TOURS
 from .models import Agency, Conversation, Proposal, TravelRequest, User
 from .pdf import render_proposal
 from .travel_schema import ConfirmRequest, ConversationImport, ProposalCreate, TripFields
-from .usage import check_quota, current_date, debit
+from .usage import check_quota, current_date, debit, insert_ignoring_conflicts, saved_operation
+
+logger = logging.getLogger("uvicorn.error.tourmate")
 
 
-def conversation_scope(query, user: User, *, write: bool = False):
-    query = query.join(User, User.id == Conversation.owner_id).where(User.agency_id == user.agency_id)
-    if write or user.role != "admin":
-        query = query.where(User.id == user.id)
-    return query
+def stamp():
+    return int(time() * 1000)
 
 
-def find_conversation(session: Session, user: User, key: str, *, write: bool = False):
-    query = conversation_scope(select(Conversation).where(Conversation.id == key), user, write=write)
-    conversation = session.scalar(query)
-    if conversation is None:
+def record_date(created_on, updated_at):
+    if updated_at is None:
+        return created_on.isoformat()
+    return datetime.fromtimestamp(updated_at / 1000, ZoneInfo("Europe/Moscow")).date().isoformat()
+
+
+def fingerprint(value) -> str:
+    return sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def operation_id(user: User, kind: str, key: UUID | None) -> str:
+    return str(uuid5(NAMESPACE_URL, f"tourmate/{user.id}/{kind}/{key}")) if key else str(uuid4())
+
+
+def find_conversation(session: Session, user: User, key: str):
+    item = session.scalar(select(Conversation).where(Conversation.id == key, Conversation.owner_id == user.id))
+    if item is None:
         raise HTTPException(404, "Диалог недоступен.")
-    return conversation
+    return item
 
 
-def find_request(session: Session, user: User, key: str, *, write: bool = False):
-    query = (select(TravelRequest, Conversation).join(Conversation)
-             .where(TravelRequest.id == key))
-    row = session.execute(conversation_scope(query, user, write=write)).one_or_none()
+def find_request(session: Session, user: User, key: str):
+    row = session.execute(select(TravelRequest, Conversation).join(Conversation)
+                          .where(TravelRequest.id == key, Conversation.owner_id == user.id)).one_or_none()
     if row is None:
         raise HTTPException(404, "Заявка недоступна.")
     return row
 
 
-def request_details(item: TravelRequest, conversation: Conversation, user: User) -> dict:
+def request_details(item: TravelRequest, conversation: Conversation) -> dict:
+    fields = TripFields.model_validate(item.fields)
     return {"id": item.id, "client": conversation.client, "conversation_id": conversation.id,
-            "fields": item.fields, "missing_fields": item.missing_fields, "questions": item.questions,
+            "fields": fields.model_dump(mode="json"), "missing_fields": item.missing_fields,
+            "search_missing": missing_search(fields), "questions": item.questions,
             "provider": item.provider, "confirmed": item.confirmed, "revision": item.revision,
-            "editable": conversation.owner_id == user.id}
+            "editable": not item.closed_at, "closed": bool(item.closed_at)}
+
+
+def request_status(travel: TravelRequest, proposed: bool):
+    if travel.closed_at:
+        return "Закрыто"
+    if proposed:
+        return "КП сформировано"
+    fields = TripFields.model_validate(travel.fields)
+    if not travel.confirmed or missing_search(fields) or fields.restrictions:
+        return "Требуется уточнение"
+    return "Туры подобраны" if travel.searched_at else "Готова к подбору"
 
 
 def list_records(session: Session, user: User) -> tuple[list[dict], list[dict], list[dict]]:
-    items = session.execute(conversation_scope(
-        select(Conversation, TravelRequest, User.name)
-        .outerjoin(TravelRequest, TravelRequest.conversation_id == Conversation.id)
-        .order_by(Conversation.created_on.desc(), Conversation.id), user))
-    proposals = session.execute(conversation_scope(
-        select(Proposal, Conversation, User.name).options(defer(Proposal.pdf))
-        .join(TravelRequest, TravelRequest.id == Proposal.request_id)
-        .join(Conversation, Conversation.id == TravelRequest.conversation_id)
-        .order_by(Proposal.created_on.desc(), Proposal.id), user)).all()
-    proposed = {item.request_id for item, _, _ in proposals}
+    items = session.execute(
+        select(Conversation, TravelRequest).outerjoin(TravelRequest, TravelRequest.conversation_id == Conversation.id)
+        .where(Conversation.owner_id == user.id).order_by(Conversation.created_on.desc(), Conversation.created_at.desc().nulls_last(), Conversation.id))
+    proposals = session.execute(
+        select(Proposal, Conversation).select_from(Proposal).options(defer(Proposal.pdf))
+        .join(TravelRequest, Proposal.request_id == TravelRequest.id)
+        .join(Conversation, TravelRequest.conversation_id == Conversation.id)
+        .where(Conversation.owner_id == user.id).order_by(Proposal.created_on.desc(), Proposal.id)).all()
+    proposed = {(item.request_id, item.request_revision) for item, _ in proposals}
     conversations, requests = [], []
-    for conversation, travel, owner in items:
+    for conversation, travel in items:
         fields = travel.fields if travel else {}
-        status = "Готово КП" if travel and travel.id in proposed else "В работе" if travel else "Новый"
-        common = dict(owner=owner, client=conversation.client,
-                      destination=fields.get("destination") or "Уточняется",
-                      source=conversation.source, date=conversation.created_on.isoformat(), status=status,
-                      editable=conversation.owner_id == user.id)
+        status = request_status(travel, (travel.id, travel.revision) in proposed or (travel.id, None) in proposed) if travel else "Требуется анализ"
+        date = record_date(conversation.created_on, (travel.updated_at if travel else None) or conversation.created_at)
+        common = dict(owner=user.name, client=conversation.client,
+                      destination=fields.get("destination"), source=conversation.source, date=date, status=status)
         conversations.append(dict(**common, id=conversation.id, message=conversation.messages[-1]["text"],
                                   request_id=travel.id if travel else None))
         if travel:
@@ -73,11 +101,33 @@ def list_records(session: Session, user: User) -> tuple[list[dict], list[dict], 
                                  budget=fields.get("budget_max"), currency=fields.get("currency"),
                                  departure=fields.get("departure_city"), duration=f"{duration} ноч." if duration else None,
                                  confirmed=travel.confirmed))
-    return conversations, requests, [
-        dict(id=item.id, title=item.title, date=item.created_on.isoformat(), owner=owner, client=conversation.client,
+    return sorted(conversations, key=lambda row: row["date"], reverse=True), sorted(
+        requests, key=lambda row: row["date"], reverse=True), [
+        dict(id=item.id, request_id=item.request_id, title=item.title, date=item.created_on.isoformat(), owner=user.name, client=conversation.client,
              price=item.price, destination=item.title.removeprefix("Предложение · "), downloadable=True)
-        for item, conversation, owner in proposals
+        for item, conversation in proposals
     ]
+
+
+def search_prerequisites(item: TravelRequest):
+    if item.closed_at or not item.confirmed:
+        raise HTTPException(409, "Сохраните параметры заявки перед подбором.")
+    fields = TripFields.model_validate(item.fields)
+    missing = missing_search(fields)
+    if missing:
+        raise HTTPException(422, "Уточните параметры поиска: " + ", ".join(missing) + ".")
+    if fields.restrictions:
+        raise HTTPException(422, "Проверьте ограничения в заявке. Для поиска укажите проверяемые условия каталога.")
+    return fields
+
+
+def update_revision(session: Session, key: str, previous_revision: int, **changes):
+    result = session.execute(update(TravelRequest)
+                             .where(TravelRequest.id == key, TravelRequest.revision == previous_revision,
+                                    TravelRequest.closed_at.is_(None))
+                             .values(**changes))
+    if result.rowcount != 1:
+        raise HTTPException(409, "Заявка уже изменилась. Откройте её снова.")
 
 
 def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
@@ -89,108 +139,155 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
             client, messages = parse_import(payload)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
-        item = Conversation(id=str(uuid4()), owner_id=user.id, client=client, source=payload.source,
-                            messages=messages, created_on=current_date())
-        session.add(item)
+        digest = fingerprint([user.id, client, messages])
+        candidates = session.scalars(select(Conversation).where(Conversation.owner_id == user.id, Conversation.client == client))
+        for candidate in candidates:
+            if candidate.messages == messages:
+                return {"id": candidate.id}
+        key = str(uuid4())
+        statement = insert_ignoring_conflicts(session, Conversation).values(
+            id=key, owner_id=user.id, client=client, source=payload.channel or payload.source, messages=messages,
+            created_on=current_date(), created_at=stamp(), import_key=digest,
+        ).on_conflict_do_nothing(index_elements=["import_key"])
+        if session.execute(statement).rowcount != 1:
+            key = session.scalar(select(Conversation.id).where(Conversation.import_key == digest))
         session.commit()
-        return {"id": item.id}
+        return {"id": key}
 
     @router.get("/conversations/{key}")
     def get_conversation(key: str, user: User = Depends(current_user), session: Session = Depends(db)):
         item = find_conversation(session, user, key)
         trip = session.scalar(select(TravelRequest).where(TravelRequest.conversation_id == item.id))
         return {"messages": item.messages, "request_id": trip.id if trip else None,
-                "editable": item.owner_id == user.id, "confirmed": bool(trip and trip.confirmed)}
+                "editable": not (trip and trip.closed_at), "confirmed": bool(trip and trip.confirmed)}
 
     @router.post("/conversations/{key}/analyze")
-    def analyze_conversation(key: str, user: User = Depends(current_user), session: Session = Depends(db)):
-        item = find_conversation(session, user, key, write=True)
+    def analyze_conversation(key: str, retry_key: UUID | None = Header(default=None, alias="Idempotency-Key"),
+                             user: User = Depends(current_user), session: Session = Depends(db)):
+        item = find_conversation(session, user, key)
+        op_id, digest = operation_id(user, "ai", retry_key), fingerprint(key)
+        replay = saved_operation(session, op_id, digest)
+        if replay:
+            return {"id": replay, "provider": session.get(TravelRequest, replay).provider}
+        if ai.name == "unavailable":
+            raise HTTPException(503, "Добавьте API-ключ OpenAI в настройках запуска, чтобы анализировать переписки.")
         check_quota(session, user, "ai")
         existing = session.scalar(select(TravelRequest).where(TravelRequest.conversation_id == key))
-        if existing and existing.confirmed:
-            raise HTTPException(409, "Заявка уже подтверждена. Измените параметры в карточке.")
+        if existing and (existing.confirmed or existing.closed_at):
+            raise HTTPException(409, "Заявка уже сохранена. Измените параметры в карточке.")
         revision = existing.revision if existing else None
         record_id = existing.id if existing else str(uuid4())
-        text = "\n".join(f"{message['author'] or 'Собеседник'}: {message['text']}" for message in item.messages)
+        text = json.dumps(item.messages, ensure_ascii=False)
         session.rollback()
+        started = perf_counter()
         try:
             result = ai.analyze(text)
         except AIUnavailable as error:
             raise HTTPException(502, str(error)) from error
-        debit(session, user, "ai", record_id)
-        updated = session.scalar(select(TravelRequest).where(TravelRequest.conversation_id == key))
-        if (updated.revision if updated else None) != revision:
-            raise HTTPException(409, "Заявка изменилась во время анализа. Откройте её снова.")
-        if updated is None:
-            updated = TravelRequest(id=record_id, conversation_id=key, confirmed=False, revision=0)
-            session.add(updated)
-        updated.fields = result.model_dump(mode="json", exclude={"missing_fields", "questions"})
-        updated.missing_fields = result.missing_fields
-        updated.questions = result.questions
-        updated.provider = ai.name
-        updated.revision += 1
+        duration = int((perf_counter() - started) * 1000)
+        replay = debit(session, user, "ai", record_id, op_id, digest, duration)
+        if replay:
+            return {"id": replay, "provider": session.get(TravelRequest, replay).provider}
+        values = dict(fields=result.model_dump(mode="json", exclude={"missing_fields", "questions"}),
+                      missing_fields=result.missing_fields, questions=result.questions, provider=ai.name,
+                      updated_at=stamp())
+        if revision is None:
+            if session.scalar(select(TravelRequest.id).where(TravelRequest.conversation_id == key)):
+                raise HTTPException(409, "Переписка уже проанализирована. Откройте заявку.")
+            session.add(TravelRequest(id=record_id, conversation_id=key, confirmed=False, revision=1, **values))
+        else:
+            update_revision(session, record_id, revision, revision=revision + 1, **values)
         session.commit()
+        logger.info("tourmate_analysis duration_ms=%d provider=%s", duration, ai.name)
         return {"id": record_id, "provider": ai.name}
 
     @router.get("/requests/{key}")
     def get_request(key: str, user: User = Depends(current_user), session: Session = Depends(db)):
         item, conversation = find_request(session, user, key)
-        return request_details(item, conversation, user)
+        return request_details(item, conversation)
 
     @router.put("/requests/{key}")
     def confirm_request(payload: ConfirmRequest, key: str, user: User = Depends(current_user), session: Session = Depends(db)):
-        item, _ = find_request(session, user, key, write=True)
+        item, _ = find_request(session, user, key)
         fields = payload.fields.model_dump(mode="json")
-        if not fields["destination"]:
-            raise HTTPException(422, "Укажите направление поездки.")
-        still_missing = [name for name, value in fields.items() if value is None]
-        updated = session.execute(update(TravelRequest)
-                                  .where(TravelRequest.id == item.id, TravelRequest.revision == payload.revision)
-                                  .values(fields=fields, missing_fields=still_missing, questions=[],
-                                          confirmed=True, revision=payload.revision + 1))
-        if updated.rowcount != 1:
-            raise HTTPException(409, "Заявка уже изменилась. Откройте её снова.")
+        before = TripFields.model_validate(item.fields).model_dump(mode="json")
+        updates = sum(before[field] != value for field, value in fields.items())
+        update_revision(session, key, payload.revision, fields=fields,
+                        missing_fields=[name for name, value in fields.items() if value is None],
+                        confirmed=True, searched_at=None, updated_at=stamp(), revision=payload.revision + 1)
         session.commit()
+        logger.info("tourmate_request_saved corrected_fields=%d", updates)
+        return {"id": key}
+
+    @router.post("/requests/{key}/tours")
+    def find_tours(key: str, user: User = Depends(current_user), session: Session = Depends(db)):
+        item, _ = find_request(session, user, key)
+        if user.plan == "Basic":
+            raise HTTPException(403, "Подбор туров доступен начиная с тарифа Pro.")
+        tours = catalog.search(search_prerequisites(item))
+        if tours and not item.searched_at:
+            now = stamp()
+            update_revision(session, key, item.revision, searched_at=now, updated_at=now)
+            session.commit()
+        return {"tours": tours}
+
+    @router.post("/requests/{key}/close")
+    def close_request(key: str, user: User = Depends(current_user), session: Session = Depends(db)):
+        item, _ = find_request(session, user, key)
+        if not item.closed_at:
+            now = stamp()
+            update_revision(session, key, item.revision, revision=item.revision + 1, closed_at=now, updated_at=now)
+            session.commit()
         return {"id": key}
 
     @router.post("/requests/{key}/proposals", status_code=201)
-    def create_proposal(payload: ProposalCreate, key: str, user: User = Depends(current_user), session: Session = Depends(db)):
-        item, conversation = find_request(session, user, key, write=True)
+    def create_proposal(payload: ProposalCreate, key: str,
+                        retry_key: UUID | None = Header(default=None, alias="Idempotency-Key"),
+                        user: User = Depends(current_user), session: Session = Depends(db)):
+        item, conversation = find_request(session, user, key)
+        op_id, digest = operation_id(user, "pdf", retry_key), fingerprint([key, payload.model_dump()])
+        replay = saved_operation(session, op_id, digest)
+        if replay:
+            return {"id": replay}
         check_quota(session, user, "pdf")
-        if not item.confirmed or item.revision != payload.revision:
-            raise HTTPException(409, "Откройте актуальную версию и подтвердите параметры заявки.")
-        catalog = {tour["id"]: tour for tour in TOURS}
-        try:
-            tours = [catalog[tour_id] for tour_id in payload.tour_ids]
-        except KeyError as error:
-            raise HTTPException(422, "В каталоге нет одного из выбранных туров.") from error
-        fields = TripFields.model_validate(item.fields)
+        if item.revision != payload.revision:
+            raise HTTPException(409, "Откройте актуальную версию заявки.")
+        fields = search_prerequisites(item)
+        eligible = {tour["id"]: tour for tour in catalog.search(fields)}
+        if not set(payload.tour_ids) <= eligible.keys():
+            raise HTTPException(422, "Один из туров не соответствует сохранённым условиям заявки.")
+        tours = [eligible[tour_id] for tour_id in payload.tour_ids]
         agency = session.get(Agency, user.agency_id)
         title = f"Предложение · {fields.destination}"
         client, manager = conversation.client, {"name": user.name, "email": user.email}
         agency_info = {"name": agency.name, "phone": agency.phone}
         day, key_pdf = current_date(), str(uuid4())
+        created_at = conversation.created_at
         session.rollback()
+        started = perf_counter()
         try:
             pdf = render_proposal(title=title, client=client, agency=agency_info, manager=manager,
                                   fields=fields, tours=tours, comment=payload.comment, created_on=day)
         except Exception as error:
+            logger.warning("tourmate_pdf_failed error_type=%s", type(error).__name__)
             raise HTTPException(500, "Не удалось сформировать PDF. Попробуйте ещё раз.") from error
-        debit(session, user, "pdf", key_pdf)
-        reserved = session.execute(update(TravelRequest)
-                                   .where(TravelRequest.id == key, TravelRequest.revision == payload.revision)
-                                   .values(revision=payload.revision))
-        if reserved.rowcount != 1:
-            raise HTTPException(409, "Заявка изменилась во время генерации. Откройте её снова.")
-        session.add(Proposal(id=key_pdf, request_id=key, created_on=day, tour_ids=payload.tour_ids,
+        duration = int((perf_counter() - started) * 1000)
+        replay = debit(session, user, "pdf", key_pdf, op_id, digest, duration)
+        if replay:
+            return {"id": replay}
+        update_revision(session, key, payload.revision, updated_at=stamp())
+        session.add(Proposal(id=key_pdf, request_id=key, request_revision=payload.revision, created_on=day, tour_ids=payload.tour_ids,
                              title=title, comment=payload.comment, price=min(tour["price"] for tour in tours), pdf=pdf))
         session.commit()
+        elapsed = max(0, stamp() - created_at) if created_at is not None else None
+        logger.info("tourmate_proposal duration_ms=%d elapsed_ms=%s", duration, elapsed)
         return {"id": key_pdf}
 
     @router.get("/proposals/{key}/pdf")
     def get_pdf(key: str, user: User = Depends(current_user), session: Session = Depends(db)):
-        proposal = session.scalar(conversation_scope(
-            select(Proposal).join(TravelRequest).join(Conversation).where(Proposal.id == key), user))
+        proposal = session.scalar(select(Proposal).join(TravelRequest, Proposal.request_id == TravelRequest.id)
+                                  .join(Conversation, TravelRequest.conversation_id == Conversation.id)
+                                  .where(Proposal.id == key, Conversation.owner_id == user.id))
         if proposal is None:
             raise HTTPException(404, "Предложение недоступно.")
         return Response(proposal.pdf, media_type="application/pdf",

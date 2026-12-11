@@ -49,6 +49,8 @@ class Conversation(Base):
     client: Mapped[str] = mapped_column(String(160))
     source: Mapped[str] = mapped_column(String(16))
     messages: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[int | None] = mapped_column(BigInteger)
+    import_key: Mapped[str | None] = mapped_column(String(64), unique=True, index=True)
     created_on: Mapped[date]
 
 
@@ -63,6 +65,9 @@ class TravelRequest(Base):
     provider: Mapped[str] = mapped_column(String(16))
     confirmed: Mapped[bool] = mapped_column(Boolean)
     revision: Mapped[int]
+    updated_at: Mapped[int | None] = mapped_column(BigInteger)
+    searched_at: Mapped[int | None] = mapped_column(BigInteger)
+    closed_at: Mapped[int | None] = mapped_column(BigInteger)
 
 
 class Proposal(Base):
@@ -71,6 +76,7 @@ class Proposal(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     request_id: Mapped[str] = mapped_column(ForeignKey("travel_requests.id"), index=True)
     created_on: Mapped[date]
+    request_revision: Mapped[int | None]
     tour_ids: Mapped[list] = mapped_column(JSON)
     title: Mapped[str] = mapped_column(String(200))
     comment: Mapped[str] = mapped_column(Text)
@@ -95,3 +101,5 @@ class UsageEvent(Base):
     month: Mapped[date]
     kind: Mapped[str] = mapped_column(String(8))
     record_id: Mapped[str] = mapped_column(String(36))
+    fingerprint: Mapped[str | None] = mapped_column(String(64))
+    duration_ms: Mapped[int | None]

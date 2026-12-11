@@ -14,9 +14,12 @@ export function Avatar({ name, tone = 0 }: { name: string; tone?: number }) {
   return <span aria-hidden="true" className={`avatar avatar-${tone % 4}`}>{initials(name)}</span>
 }
 
-export function StatusBadge({ status, draft = false }: { status: Status; draft?: boolean }) {
-  const tones: Record<Status, string> = { "Новый": "new", "В работе": "progress", "Готово КП": "done" }
-  return <span className={`status status-${draft ? "progress" : tones[status]}`}><i />{draft ? "На проверку" : status}</span>
+export function StatusBadge({ status }: { status: Status }) {
+  const tones: Record<Status, string> = {
+    "Требуется анализ": "new", "Требуется уточнение": "progress", "Готова к подбору": "new",
+    "Туры подобраны": "new", "КП сформировано": "done", "Закрыто": "closed",
+  }
+  return <span className={`status status-${tones[status]}`}>{status}</span>
 }
 
 export function PageTitle({ title, summary, actions, back }: {

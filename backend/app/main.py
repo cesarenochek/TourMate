@@ -13,10 +13,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from .ai import AIProvider, MockAIProvider, OpenAIProvider
+from .ai import AIProvider, OpenAIProvider, UnconfiguredAI
 from .config import Settings
 from .db import make_engine
-from .demo import workspace
+from .catalog import TOURS
+from .seed import LEGACY_DEMO_IDS
+from .models import UsagePeriod
+from .usage import PLANS, current_month, quota_for
 from .models import Agency, LoginSession, User
 from .workflow import create_workflow_router, list_records
 
@@ -47,7 +50,7 @@ def create_app(settings: Settings | None = None, provider: AIProvider | None = N
     settings = settings or Settings.from_env()
     engine = make_engine(settings.database_url)
     ai = provider or (OpenAIProvider(settings.openai_api_key, settings.openai_model)
-                      if settings.openai_api_key else MockAIProvider())
+                      if settings.openai_api_key else UnconfiguredAI())
     preview = settings.preview_session and settings.demo_mode
 
     @asynccontextmanager
@@ -66,13 +69,17 @@ def create_app(settings: Settings | None = None, provider: AIProvider | None = N
             return request.headers[PREVIEW_HEADER]
         return request.cookies.get(COOKIE, "")
 
+    def can_login(user: User | None) -> bool:
+        return bool(user and user.role == "manager"
+                    and (not user.is_demo or (settings.demo_mode and user.id not in LEGACY_DEMO_IDS)))
+
     def current_user(request: Request, session: Session = Depends(db)) -> User:
         token = session_token(request)
         if len(token) != 43:
             raise HTTPException(401, "Войдите в TourMate.")
         login = session.get(LoginSession, digest(token))
         user = session.get(User, login.user_id) if login and login.expires_at > time.time() else None
-        if (user is None or (user.is_demo and not settings.demo_mode)
+        if (not can_login(user)
                 or (preview and request.headers.get(PREVIEW_HEADER) and not user.is_demo)):
             raise HTTPException(401, "Войдите в TourMate.")
         return user
@@ -97,12 +104,12 @@ def create_app(settings: Settings | None = None, provider: AIProvider | None = N
 
     @api.get("/api/config")
     def config():
-        return {"demo_mode": settings.demo_mode}
+        return {"ai_configured": ai.name == "openai"}
 
     @api.post("/api/login")
     def login(payload: Credentials, request: Request, response: Response, session: Session = Depends(db)):
         user = session.scalar(select(User).where(User.email == payload.email.strip().lower()))
-        if user is not None and user.is_demo and not settings.demo_mode:
+        if not can_login(user):
             user = None
         valid, replacement = password_hash.verify_and_update(payload.password, user.password_hash if user else dummy_hash)
         if not valid or user is None:
@@ -141,12 +148,12 @@ def create_app(settings: Settings | None = None, provider: AIProvider | None = N
 
     @api.get("/api/workspace")
     def get_workspace(user: User = Depends(current_user), session: Session = Depends(db)):
-        result = workspace(session, user, fixtures=settings.demo_mode and user.is_demo)
-        names = ("conversations", "requests", "proposals")
-        for name, records in zip(names, list_records(session, user)):
-            result[name] = records + result[name]
-        result["ai_provider"] = ai.name
-        return result
+        conversations, requests, proposals = list_records(session, user)
+        period = session.get(UsagePeriod, (user.id, current_month()))
+        return {"conversations": conversations, "requests": requests, "proposals": proposals,
+                "quota": quota_for(user, period), "plans": PLANS,
+                "tours": list(TOURS) if user.plan != "Basic" else [], "ai_provider": ai.name}
+
 
     return api
 

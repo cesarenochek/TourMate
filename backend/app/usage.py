@@ -1,6 +1,5 @@
 from datetime import datetime
 from typing import Literal
-from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
@@ -43,19 +42,40 @@ def check_quota(session: Session, user: User, kind: Kind):
     period = session.get(UsagePeriod, (user.id, current_month()))
     used = getattr(period, COUNTERS[kind].key) if period else 0
     if limit is not None and used >= limit:
-        raise HTTPException(409, "Личный лимит на этот месяц исчерпан.")
+        raise HTTPException(409, "Личный лимит на этот месяц исчерпан. Доступные пакеты указаны в разделе «Тариф и лимиты».")
 
 
-def debit(session: Session, user: User, kind: Kind, record_id: str):
+def insert_ignoring_conflicts(session: Session, model):
+    factory = postgres_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+    return factory(model)
+
+
+def saved_operation(session: Session, operation_id: str, fingerprint: str) -> str | None:
+    event = session.get(UsageEvent, operation_id)
+    if event is None:
+        return None
+    if event.fingerprint != fingerprint:
+        raise HTTPException(409, "Запрос с этим ключом уже использован для других параметров.")
+    return event.record_id
+
+
+def debit(session: Session, user: User, kind: Kind, record_id: str,
+          operation_id: str, fingerprint: str, duration_ms: int):
     month = current_month()
     limit = PLANS[user.plan][kind]
     column = COUNTERS[kind]
-    insert = postgres_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
-    session.execute(insert(UsagePeriod).values(user_id=user.id, month=month, ai_used=0, pdf_used=0)
-                    .on_conflict_do_nothing(index_elements=["user_id", "month"]))
+    event = insert_ignoring_conflicts(session, UsageEvent).values(
+        id=operation_id, user_id=user.id, month=month, kind=kind, record_id=record_id,
+        fingerprint=fingerprint, duration_ms=duration_ms,
+    ).on_conflict_do_nothing(index_elements=["id"])
+    if session.execute(event).rowcount != 1:
+        return saved_operation(session, operation_id, fingerprint)
+    session.execute(insert_ignoring_conflicts(session, UsagePeriod).values(
+        user_id=user.id, month=month, ai_used=0, pdf_used=0,
+    ).on_conflict_do_nothing(index_elements=["user_id", "month"]))
     query = update(UsagePeriod).where(UsagePeriod.user_id == user.id, UsagePeriod.month == month)
     if limit is not None:
         query = query.where(column < limit)
     if session.execute(query.values({column: column + 1})).rowcount != 1:
-        raise HTTPException(409, "Личный лимит на этот месяц исчерпан.")
-    session.add(UsageEvent(id=str(uuid4()), user_id=user.id, month=month, kind=kind, record_id=record_id))
+        raise HTTPException(409, "Личный лимит на этот месяц исчерпан. Доступные пакеты указаны в разделе «Тариф и лимиты».")
+    return None

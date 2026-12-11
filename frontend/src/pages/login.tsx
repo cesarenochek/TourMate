@@ -1,15 +1,12 @@
 import { useState, type FormEvent } from "react"
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { ArrowRight, Eye, EyeOff } from "lucide-react"
 import { Brand } from "@/components/common"
 import { Button } from "@/components/ui/button"
 import { api, ApiError, clearPrivateQueries, json, previewSession, type Profile } from "@/lib/api"
 
-const examplePassword = "TourmateDemo!"
-
 export function Login() {
   const queryClient = useQueryClient()
-  const config = useQuery({ queryKey: ["config"], queryFn: () => api<{ demo_mode: boolean }>("/config") })
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [revealed, setRevealed] = useState(false)
@@ -22,7 +19,7 @@ export function Login() {
       } catch (error) {
         previewSession(null)
         if (error instanceof ApiError && error.status === 401) {
-          throw new Error("Браузер заблокировал сессию. Откройте демо в отдельной вкладке и войдите снова.")
+          throw new Error("Браузер заблокировал сессию. Откройте приложение в отдельной вкладке и войдите снова.")
         }
         throw error
       }
@@ -62,13 +59,7 @@ export function Login() {
             {login.isPending ? "Входим…" : "Войти"}<ArrowRight size={17} />
           </Button>
         </form>
-        {config.data?.demo_mode && <div className="demo-accounts">
-          <h2>Демоаккаунты</h2>
-          <Button variant="outline" onClick={() => login.mutate({ email: "manager@hse.travel", password: examplePassword })}
-            disabled={login.isPending}>Войти как менеджер</Button>
-          <Button variant="outline" onClick={() => login.mutate({ email: "admin@hse.travel", password: examplePassword })}
-            disabled={login.isPending}>Войти как руководитель</Button>
-        </div>}
+
       </section>
     </div>
     <div className="login-image" aria-hidden="true" />

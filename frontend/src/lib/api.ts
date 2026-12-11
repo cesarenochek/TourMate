@@ -9,12 +9,13 @@ export type Profile = {
   agency: { name: string; email: string; phone: string }
 }
 
-export type Status = "Новый" | "В работе" | "Готово КП"
+export const statuses = ["Требуется анализ", "Требуется уточнение", "Готова к подбору", "Туры подобраны", "КП сформировано", "Закрыто"] as const
+export type Status = typeof statuses[number]
 export type Conversation = {
-  id: number | string
+  id: string
   client: string
   owner: string
-  destination: string
+  destination: string | null
   source: string
   status: Status
   date: string
@@ -24,27 +25,26 @@ export type Conversation = {
 }
 export type TravelRequest = Conversation & {
   adults: number | null; children: number | null; budget: number | null; departure: string | null
-  duration: string | null; confirmed?: boolean; currency?: string | null; conversation_id: number | string
+  duration: string | null; confirmed?: boolean; currency?: string | null; conversation_id: string
 }
 export type Tour = {
   id: number; country: string; resort: string; hotel: string; stars: number;
   nights: number; meal: string; price: number; description: string
-  date_from: string; date_to: string; capacity: number; photo: string
+  date_from: string; date_to: string; capacity: number; photo: string; departure_city: string; matched_preferences?: string[]
 }
 export type Proposal = {
-  id: number | string; title: string; client: string; destination: string; date: string; price: number; owner: string; downloadable?: boolean
+  id: string; request_id: string; title: string; client: string; destination: string; date: string; price: number; owner: string; downloadable?: boolean
 }
 export type Quota = {
   plan: string; price: number; ai_limit: number | null; pdf_limit: number | null; ai_used: number; pdf_used: number
 }
 export type Workspace = {
-  ai_provider: "mock" | "openai"
+  ai_provider: "unavailable" | "openai"
   conversations: Conversation[]
   requests: TravelRequest[]
   tours: Tour[]
   proposals: Proposal[]
   quota: Quota
-  team: { id: number; name: string; quota: Quota }[]
   plans: Record<string, { price: number; ai: number | null; pdf: number | null }>
 }
 
@@ -60,12 +60,14 @@ export type TripFields = {
   date_to: string | null; duration: number | null; adults: number | null; children: (number | null)[] | null
   budget_min: number | null; budget_max: number | null; currency: string | null; meal_type: string | null
   hotel_preferences: string | null; vacation_type: string | null; additional_preferences: string | null
+  alternative_destinations: string[] | null; hotel_category: number | null
+  required_features: string[] | null; preferred_features: string[] | null; restrictions: string[] | null
 }
 
 export type TripDetail = {
   id: string; client: string; conversation_id: string; fields: TripFields
   missing_fields: (keyof TripFields)[]; questions: string[]; provider: "mock" | "openai"
-  confirmed: boolean; revision: number; editable: boolean
+  confirmed: boolean; revision: number; editable: boolean; closed: boolean; search_missing: string[]
 }
 
 export function previewSession(token: string | null) {

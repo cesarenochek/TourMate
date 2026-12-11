@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+from uuid import uuid4
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
@@ -8,26 +10,25 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.ai import MockAIProvider, OpenAIProvider
+from app.ai import OpenAIProvider, SYSTEM_PROMPT
+from fake_ai import MockAIProvider
 from app.config import Settings
 from app.db import make_engine
 from app.main import create_app
-from app.models import UsageEvent, UsagePeriod
-from app.seed import DEMO_PASSWORD, DEMO_USERS
+from app.models import UsageEvent, UsagePeriod, User
+from app.seed import DEMO_EMAIL, DEMO_PASSWORD
 from app.usage import current_month
 
-SAMPLE = "Турция, вылет из Москвы. 2 взрослых, ребёнку 7 лет. На 7 ночей с 2027-06-15 по 2027-06-22. Бюджет до 220 000 ₽, всё включено."
+MATERIALS = Path(__file__).with_name("materials")
+SAMPLE = (MATERIALS / "full.txt").read_text().strip()
 
 
-DEMO_EMAILS = {user_id: email for user_id, _, _, email, _, _ in DEMO_USERS}
+def login(client, email=DEMO_EMAIL):
+    assert client.post("/api/login", json={"email": email, "password": DEMO_PASSWORD}).status_code == 200
 
 
-def login(client, user_id=1):
-    assert client.post("/api/login", json={"email": DEMO_EMAILS[user_id], "password": DEMO_PASSWORD}).status_code == 200
-
-
-def import_text(client):
-    response = client.post("/api/conversations", json={"client": "Тестовый клиент", "source": "Текст", "content": SAMPLE})
+def import_text(client, name="Яровая Даниела", text=SAMPLE):
+    response = client.post("/api/conversations", json={"client": name, "source": "Текст", "content": text})
     assert response.status_code == 201, response.text
     return response.json()["id"]
 
@@ -50,7 +51,7 @@ def test_import_telegram_retains_text_author_and_date(client):
     detail = client.get(f"/api/conversations/{response.json()['id']}").json()
     assert detail["messages"] == [{"text": "Цена до 200 000 ₽", "author": "Клиент", "date": "2027-01-03T17:21:00"}]
     assert client.post("/api/conversations", json={"source": "Telegram", "content": "{}"}).status_code == 422
-    assert client.post("/api/conversations", json={"source": "TXT", "content": "пустые даты"}).status_code == 201
+    assert client.post("/api/conversations", json={"client": "Асташов Владислав", "source": "TXT", "content": "пустые даты"}).status_code == 201
 
 
 def test_analysis_edit_pdf_download_and_personal_usage(client, database_url, monkeypatch):
@@ -83,9 +84,11 @@ def test_analysis_edit_pdf_download_and_personal_usage(client, database_url, mon
         assert client.post(f"/api/requests/{trip_id}/proposals", json=payload).status_code == 500
         assert client.get("/api/workspace").json()["quota"]["pdf_used"] == 0
 
-    response = client.post(f"/api/requests/{trip_id}/proposals", json=payload)
+    pdf_retry = {"Idempotency-Key": str(uuid4())}
+    response = client.post(f"/api/requests/{trip_id}/proposals", json=payload, headers=pdf_retry)
     assert response.status_code == 201, response.text
     pdf_id = response.json()["id"]
+    assert client.post(f"/api/requests/{trip_id}/proposals", json=payload, headers=pdf_retry).json()["id"] == pdf_id
     document = client.get(f"/api/proposals/{pdf_id}/pdf")
     assert document.headers["content-type"] == "application/pdf"
     assert document.content.startswith(b"%PDF-")
@@ -102,15 +105,21 @@ def test_analysis_edit_pdf_download_and_personal_usage(client, database_url, mon
     assert client.post(f"/api/requests/{trip_id}/proposals", json=payload).status_code == 409
     engine.dispose()
 
-    for user_id in (3, 4):
-        login(client, user_id)
-        assert client.get(f"/api/conversations/{conversation}").status_code == 404
-        assert client.get(f"/api/requests/{trip_id}").status_code == 404
-        assert client.get(f"/api/proposals/{pdf_id}/pdf").status_code == 404
-    login(client, 2)
-    assert client.get(f"/api/requests/{trip_id}").json()["editable"] is False
-    assert client.get(f"/api/proposals/{pdf_id}/pdf").content == document.content
-    assert client.post(f"/api/requests/{trip_id}/proposals", json=payload).status_code == 404
+    engine = make_engine(database_url)
+    with Session(engine) as session:
+        owner = session.get(User, 1)
+        session.add(User(id=6, agency_id=1, name="Менеджер", email="another@example.test", role="manager",
+                         plan="Basic", password_hash=owner.password_hash, is_demo=False))
+        session.commit()
+    engine.dispose()
+    login(client, "another@example.test")
+    assert client.get(f"/api/conversations/{conversation}").status_code == 404
+    assert client.get(f"/api/requests/{trip_id}").status_code == 404
+    assert client.get(f"/api/proposals/{pdf_id}/pdf").status_code == 404
+    assert client.get("/api/workspace").json()["tours"] == []
+    own = run_analysis(client, import_text(client))
+    assert client.post(f"/api/requests/{own}/tours").status_code == 403
+    assert client.post(f"/api/requests/{own}/proposals", json=payload).status_code == 403
 
 
 @pytest.mark.parametrize("fails", [False, True])
@@ -161,7 +170,7 @@ def test_concurrent_analysis_cannot_overspend(database_url):
     app = create_app(Settings(database_url=database_url), provider=ConcurrentProvider())
     with TestClient(app) as client:
         login(client)
-        ids = [import_text(client), import_text(client)]
+        ids = [import_text(client), import_text(client, "Сильнова Надежда")]
         with ThreadPoolExecutor(max_workers=2) as pool:
             responses = list(pool.map(lambda key: client.post(f"/api/conversations/{key}/analyze"), ids))
         assert sorted(response.status_code for response in responses) == [200, 409]
@@ -181,3 +190,100 @@ def test_illustrated_catalog_exposes_only_demo_assets(client):
         assert photo.status_code == 200
         assert photo.headers["content-type"] == "image/webp"
         assert photo.content[8:12] == b"WEBP"
+
+
+def test_key_missing_rejects_analysis_and_duplicate_import_is_safe(database_url):
+    with TestClient(create_app(Settings(database_url=database_url))) as client:
+        login(client)
+        first = import_text(client)
+        assert import_text(client) == first
+        assert import_text(client, "Асташов Владислав") != first
+        assert client.post("/api/conversations", json={"source": "TXT", "content": "    "}).status_code == 422
+        assert client.post(f"/api/conversations/{first}/analyze").status_code == 503
+        data = client.get("/api/workspace").json()
+        assert data["ai_provider"] == "unavailable"
+        assert data["quota"]["ai_used"] == 0
+        assert not data["requests"]
+
+
+def test_catalog_requires_confirmed_conditions_and_reports_no_matches(client):
+    login(client)
+    conversation = import_text(client)
+    headers = {"Idempotency-Key": str(uuid4())}
+    path = f"/api/conversations/{conversation}/analyze"
+    key = client.post(path, headers=headers).json()["id"]
+    assert client.post(path, headers=headers).json()["id"] == key
+    assert client.get("/api/workspace").json()["quota"]["ai_used"] == 1
+    request = client.get(f"/api/requests/{key}").json()
+    fields = request["fields"]
+    fields.update(hotel_category=5, required_features=["бассейн"], preferred_features=["детский клуб"])
+    assert client.put(f"/api/requests/{key}", json={"fields": fields, "revision": request["revision"]}).status_code == 200
+    search = f"/api/requests/{key}/tours"
+    response = client.post(search)
+    assert response.status_code == 200, response.text
+    assert [offer["id"] for offer in response.json()["tours"]] == [301, 305]
+    request = client.get(f"/api/requests/{key}").json()
+    fields["departure_city"] = "Казань"
+    assert client.put(f"/api/requests/{key}", json={"fields": fields, "revision": request["revision"]}).status_code == 200
+    assert client.post(search).json()["tours"] == []
+    assert client.post(f"/api/requests/{key}/close").status_code == 200
+    assert client.post(search).status_code == 409
+    assert client.get(f"/api/requests/{key}").json()["closed"]
+
+
+@pytest.mark.parametrize("filename, mode", [
+    ("changed.txt", "changed"), ("incomplete.txt", "incomplete"), ("full.txt", "timeout"), ("full.txt", "invalid")
+])
+def test_openai_context_and_provider_errors(database_url, filename, mode):
+    text = (MATERIALS / filename).read_text().strip()
+    def provide(request):
+        body = json.loads(request.content)
+        assert text in json.loads(body["input"][0]["content"])[0]["text"]
+        assert body["instructions"] == SYSTEM_PROMPT
+        assert "бюджеты других людей" in SYSTEM_PROMPT
+        if mode == "timeout":
+            raise httpx.ReadTimeout("timeout", request=request)
+        if mode == "invalid":
+            answer = "{}"
+        else:
+            fields = MockAIProvider().analyze(SAMPLE).model_dump(mode="json")
+            if mode == "changed":
+                fields.update(destination="Турция", budget_max=200000, children=[])
+            else:
+                fields.update(destination=None, departure_city=None, adults=None,
+                              questions=["Кто поедет и из какого города?"])
+            answer = json.dumps(fields, ensure_ascii=False)
+        return httpx.Response(200, json={"status": "completed", "output": [
+            {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": answer}]},
+        ]})
+    provider = OpenAIProvider("test-key", "gpt-4.1-mini", transport=httpx.MockTransport(provide))
+    with TestClient(create_app(Settings(database_url=database_url), provider=provider)) as client:
+        login(client)
+        dialog = import_text(client, "Асташов Владислав" if mode == "incomplete" else "Сильнова Надежда", text)
+        result = client.post(f"/api/conversations/{dialog}/analyze")
+        if mode in {"timeout", "invalid"}:
+            assert result.status_code == 502
+            assert client.get("/api/workspace").json()["quota"]["ai_used"] == 0
+        else:
+            assert result.status_code == 200, result.text
+            details = client.get(f"/api/requests/{result.json()['id']}").json()
+            if mode == "changed":
+                assert details["fields"]["budget_max"] == 200000
+            else:
+                assert details["fields"]["adults"] is None
+                assert details["questions"] and details["search_missing"]
+
+
+def test_saved_dialog_is_available_after_application_restart(database_url):
+    settings = Settings(database_url=database_url)
+    with TestClient(create_app(settings, provider=MockAIProvider())) as first:
+        login(first)
+        dialog = import_text(first)
+        retry = {"Idempotency-Key": str(uuid4())}
+        trip = first.post(f"/api/conversations/{dialog}/analyze", headers=retry).json()["id"]
+    with TestClient(create_app(settings)) as second:
+        login(second)
+        assert second.get(f"/api/conversations/{dialog}").json()["request_id"] == trip
+        assert second.get(f"/api/requests/{trip}").json()["client"] == "Яровая Даниела"
+        assert second.post(f"/api/conversations/{dialog}/analyze", headers=retry).json()["id"] == trip
+        assert second.get("/api/workspace").json()["quota"]["ai_used"] == 1

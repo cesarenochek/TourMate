@@ -1,24 +1,15 @@
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, ArrowRight, FileUp, MessageSquare, Plus, Search, Sparkles } from "lucide-react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { Avatar, Blank, Details, ErrorState, Loading, PageTitle, StatusBadge, Working } from "@/components/common"
 import { Button } from "@/components/ui/button"
-import { api, ApiError, json, type Conversation, type ConversationDetail, type Workspace } from "@/lib/api"
+import { api, ApiError, json, statuses, type Conversation, type ConversationDetail, type Workspace } from "@/lib/api"
 import { shortDate } from "@/lib/format"
 
-const sample = "Клиент: Планируем отдых в Турции, вылет из Москвы. 2 взрослых и ребёнку 7 лет. На 7 ночей с 2027-06-15 по 2027-06-22. Бюджет до 220 000 ₽, питание всё включено. Пожелания к отелю: детский клуб и пляж поблизости."
 type Source = "Текст" | "TXT" | "Telegram"
 
-function importConversation(client: string, source: Source, content: string) {
-  return api<{ id: string }>("/conversations", json("POST", { client, source, content }))
-}
-
-function analyzeConversation(id: string) {
-  return api<{ id: string }>(`/conversations/${id}/analyze`, { method: "POST" })
-}
-
-export function ImportDialog({ close, provider }: { close: () => void; provider: Workspace["ai_provider"] }) {
+export function ImportDialog({ close }: { close: () => void }) {
   const cache = useQueryClient()
   const navigate = useNavigate()
   const [client, setClient] = useState("")
@@ -26,29 +17,19 @@ export function ImportDialog({ close, provider }: { close: () => void; provider:
   const [content, setContent] = useState("")
   const [filename, setFilename] = useState("")
   const [error, setError] = useState("")
-  const [savedId, setSavedId] = useState<string>()
+  const [channel, setChannel] = useState("")
   const operation = useMutation({
-    mutationFn: async (analyze: boolean) => {
-      const dialogId = savedId ?? (await importConversation(client, source, content)).id
-      setSavedId(dialogId)
-      if (!analyze) return `/conversations?open=${dialogId}`
-      if (savedId) {
-        const previous = await api<ConversationDetail>(`/conversations/${savedId}`)
-        if (previous.request_id) return `/requests/${previous.request_id}`
-      }
-      const trip = await analyzeConversation(dialogId)
-      return `/requests/${trip.id}`
-    },
-    onSuccess: async (path) => {
+    mutationFn: () => api<{ id: string }>("/conversations", json("POST", {
+      client, source, content, channel: channel || null,
+    })),
+    onSuccess: async ({ id }) => {
       await cache.invalidateQueries({ queryKey: ["workspace"] })
       close()
-      navigate(path)
+      navigate(`/conversations?open=${id}`)
     },
-    onError: () => { void cache.invalidateQueries({ queryKey: ["workspace"] }) },
   })
-  const locked = Boolean(savedId) || operation.isPending
-  const canSubmit = Boolean(content.trim()) && !operation.isPending
-  const requestError = operation.error instanceof ApiError && operation.error.status === 422 && source === "Telegram" && !savedId
+  const canSubmit = Boolean(content.trim()) && (source === "Telegram" || Boolean(client.trim())) && !operation.isPending
+  const requestError = operation.error instanceof ApiError && operation.error.status === 422 && source === "Telegram"
     ? "Загрузите файл экспорта одного чата из Telegram Desktop."
     : operation.error?.message
 
@@ -85,34 +66,27 @@ export function ImportDialog({ close, provider }: { close: () => void; provider:
     close={close} busy={operation.isPending}>
     <form className="import-form" onSubmit={(event) => {
       event.preventDefault()
-      if (canSubmit) operation.mutate(true)
+      if (canSubmit) operation.mutate()
     }}>
-      <fieldset className="form-stack" disabled={locked}>
+      <fieldset className="form-stack" disabled={operation.isPending}>
         <div className="segmented" role="group" aria-label="Способ импорта">
           <button type="button" aria-pressed={source === "Текст"} onClick={() => select("Текст")}><MessageSquare size={16} />Вставить текст</button>
           <button type="button" aria-pressed={source !== "Текст"} onClick={() => select("TXT")}><FileUp size={16} />Загрузить файл</button>
         </div>
-        <label className="field">Имя клиента<input value={client} maxLength={160} placeholder="Можно оставить пустым"
+        <label className="field">Имя клиента<input value={client} maxLength={160} required={source !== "Telegram"} placeholder={source === "Telegram" ? "Из экспорта Telegram" : "Введите имя клиента"}
           onChange={(event) => setClient(event.target.value)} /></label>
+        <label className="field">Источник обращения<select value={channel} onChange={(event) => setChannel(event.target.value)}>
+          <option value="">По формату переписки</option><option>Telegram</option><option>WhatsApp</option><option>Почта</option><option>Другое</option>
+        </select></label>
         {source === "Текст" ? <label className="field">Текст переписки<textarea required rows={6} maxLength={60_000} value={content}
           onChange={(event) => setContent(event.target.value)} placeholder="Вставьте сообщения клиента и менеджера" /></label>
           : <label className="field file-field"><span>Файл переписки</span><input type="file" accept=".txt,.json"
             onChange={(event) => { void read(event.target.files?.[0]) }} />
             <small>{filename || "Текстовый файл или экспорт чата Telegram Desktop"}</small></label>}
-        <button className="text-link start-link" type="button" onClick={() => {
-          select("Текст")
-          setClient("Елена Смирнова")
-          setContent(sample)
-        }}>Использовать демодиалог</button>
       </fieldset>
-      {operation.isPending && <Working>{operation.variables && savedId ? "Анализируем переписку и извлекаем параметры поездки…" : "Сохраняем диалог…"}</Working>}
-      {operation.isError && savedId && <p className="form-hint">Диалог сохранён. Можно повторить анализ или открыть переписку.</p>}
+      {operation.isPending && <Working>Сохраняем диалог…</Working>}
       {(error || requestError) && <p className="form-error" role="alert">{error || requestError}</p>}
-      {provider === "openai" && <p className="form-hint">При анализе текст переписки отправляется в OpenAI.</p>}
-      <div className="form-actions">
-        <Button variant="ghost" disabled={!canSubmit} onClick={() => operation.mutate(false)}>{savedId ? "Открыть диалог" : "Только сохранить"}</Button>
-        <Button type="submit" disabled={!canSubmit}><Sparkles size={16} />{savedId && operation.isError ? "Повторить анализ" : "Проанализировать переписку"}</Button>
-      </div>
+      <div className="form-actions"><Button type="submit" disabled={!canSubmit}>Импортировать переписку</Button></div>
     </form>
   </Details>
 }
@@ -121,28 +95,29 @@ function ConversationPanel({ conversation, provider, back }: {
   conversation: Conversation; provider: Workspace["ai_provider"]; back: () => void
 }) {
   const key = String(conversation.id)
-  const stored = typeof conversation.id === "string"
   const cache = useQueryClient()
   const navigate = useNavigate()
-  const [copyId, setCopyId] = useState<string>()
+  const retryKey = useRef<string | null>(null)
   const detail = useQuery({
-    queryKey: ["dialog", key], enabled: stored,
+    queryKey: ["dialog", key],
     queryFn: () => api<ConversationDetail>(`/conversations/${key}`),
   })
   const operation = useMutation({
-    mutationFn: async () => {
-      const dialogId = stored ? key : copyId ?? (await importConversation(conversation.client, "Текст", conversation.message)).id
-      if (!stored) setCopyId(dialogId)
-      return analyzeConversation(dialogId)
+    mutationFn: () => {
+      retryKey.current ??= crypto.randomUUID()
+      return api<{ id: string }>(`/conversations/${key}/analyze`, {
+        method: "POST", headers: { "Idempotency-Key": retryKey.current },
+      })
     },
     onSuccess: async ({ id }) => {
+      retryKey.current = null
       await Promise.all([cache.invalidateQueries({ queryKey: ["workspace"] }), cache.invalidateQueries({ queryKey: ["dialog", key] })])
       navigate(`/requests/${id}`)
     },
     onError: () => { void cache.invalidateQueries({ queryKey: ["workspace"] }) },
   })
   const messages = detail.data?.messages ?? [{ text: conversation.message, author: conversation.client, date: null }]
-  const canAnalyze = !stored || Boolean(detail.data?.editable && !detail.data.confirmed)
+  const canAnalyze = Boolean(detail.data?.editable && !detail.data.confirmed)
   const related = detail.data?.request_id
 
   return <section className="inbox-thread" aria-label="Переписка">
@@ -152,7 +127,7 @@ function ConversationPanel({ conversation, provider, back }: {
       <div className="row-copy"><h2>{conversation.client}</h2><span>{conversation.source} · {shortDate(conversation.date)}</span></div>
       <StatusBadge status={conversation.status} />
     </div>
-    {stored && detail.isPending ? <Loading label="Загружаем переписку" /> : detail.isError
+    {detail.isPending ? <Loading label="Загружаем переписку" /> : detail.isError
       ? <ErrorState retry={() => void detail.refetch()} message="Не удалось загрузить переписку." />
       : <div className="chat-log">
         {messages.map((message, index) => <article className="message-bubble" key={index}>
@@ -165,12 +140,12 @@ function ConversationPanel({ conversation, provider, back }: {
       {operation.isPending && <Working>Анализируем переписку и извлекаем параметры поездки…</Working>}
       {operation.error && <p className="form-error" role="alert">{operation.error.message}</p>}
       {provider === "openai" && canAnalyze && <p className="form-hint">При анализе текст переписки отправляется в OpenAI.</p>}
+      {provider === "unavailable" && canAnalyze && <p className="form-hint">Для анализа подключите OpenAI в настройках запуска. <Link className="text-link" to="/settings">Настройки</Link></p>}
       <div className="form-actions">
-        {copyId && operation.isError && <Link className="text-link" to={`?open=${copyId}`}>Открыть сохранённый диалог</Link>}
-        {canAnalyze && related && <Button variant="ghost" disabled={operation.isPending} onClick={() => operation.mutate()}>Обновить черновик</Button>}
+        {canAnalyze && related && <Button variant="ghost" disabled={operation.isPending || provider === "unavailable"} onClick={() => operation.mutate()}>Обновить черновик</Button>}
         {related ? <Button asChild><Link to={`/requests/${related}`}>Открыть заявку <ArrowRight size={16} /></Link></Button>
-          : canAnalyze && <Button disabled={operation.isPending} onClick={() => operation.mutate()}><Sparkles size={16} />
-            {copyId && operation.isError ? "Повторить анализ" : "Проанализировать переписку"}</Button>}
+          : canAnalyze && <Button disabled={operation.isPending || provider === "unavailable"} onClick={() => operation.mutate()}><Sparkles size={16} />
+            Проанализировать переписку</Button>}
       </div>
     </div>
   </section>
@@ -195,7 +170,7 @@ export function Conversations({ data }: { data: Workspace }) {
           <label className="control search-control"><Search size={16} /><input type="search" aria-label="Поиск по диалогам"
             placeholder="Найти диалог" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
           <select className="control" aria-label="Статус диалога" value={status} onChange={(event) => setStatus(event.target.value)}>
-            <option value="">Все статусы</option><option>Новый</option><option>В работе</option><option>Готово КП</option>
+            <option value="">Все статусы</option>{statuses.map((value) => <option key={value}>{value}</option>)}
           </select>
         </div>
         {visible.length ? <div className="inbox-items">
@@ -214,6 +189,6 @@ export function Conversations({ data }: { data: Workspace }) {
         back={() => setParams({}, { replace: true })} />
         : <div className="inbox-placeholder"><Blank title="Выберите диалог">Здесь будет показана история переписки.</Blank></div>}
     </div>
-    {importing && <ImportDialog close={() => setImporting(false)} provider={data.ai_provider} />}
+    {importing && <ImportDialog close={() => setImporting(false)} />}
   </>
 }

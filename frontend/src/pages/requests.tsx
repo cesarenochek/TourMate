@@ -2,15 +2,15 @@ import { useState, type FormEvent } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, ClipboardList, FileText, MapPin, MessageSquare, Plus, Search, Sparkles } from "lucide-react"
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom"
-import { Avatar, Blank, ErrorState, Loading, PageTitle, StatusBadge } from "@/components/common"
+import { Avatar, Blank, ErrorState, Loading, PageTitle, StatusBadge, Working } from "@/components/common"
 import { Button } from "@/components/ui/button"
-import { api, json, type Profile, type TravelRequest, type TripDetail, type TripFields, type Workspace } from "@/lib/api"
+import { api, json, type Profile, type Tour, type TravelRequest, type TripDetail, type TripFields, type Workspace } from "@/lib/api"
 import { formatNumber, rubles, shortDate } from "@/lib/format"
 import { ImportDialog } from "./conversations"
 import { ProposalEditor, type GeneratedProposal } from "./proposals"
 import { TourSearch } from "./tours"
 
-const labels: Record<keyof TripFields, string> = {
+const labels = {
   destination: "Направление", departure_city: "Город вылета", date_from: "Дата начала",
   date_to: "Дата окончания", duration: "Ночей", adults: "Взрослых", children: "Возраст детей",
   budget_min: "Бюджет от", budget_max: "Бюджет до", currency: "Валюта", meal_type: "Питание",
@@ -28,47 +28,45 @@ function displayBudget(item: TravelRequest) {
   return `${formatNumber(item.budget)}${item.currency ? ` ${item.currency}` : ""}`
 }
 
-export function Requests({ data, profile }: { data: Workspace; profile: Profile }) {
+export function Requests({ data }: { data: Workspace }) {
   const [query, setQuery] = useState("")
   const [params, setParams] = useSearchParams()
   const [importing, setImporting] = useState(false)
   const open = params.get("open")
   const statuses: Record<string, string> = {
-    review: "review", "Черновик": "review", active: "active", "В работе": "active", complete: "complete", "Готово КП": "complete",
+    review: "review", "Черновик": "review", active: "active", "В работе": "active", complete: "complete", "Готово КП": "complete", closed: "closed",
   }
   const filter = statuses[params.get("status") ?? ""] ?? ""
   if (open) return <Navigate to={`/requests/${encodeURIComponent(open)}`} replace />
   const visible = data.requests.filter((item) => (!filter || (filter === "review"
-    ? item.confirmed === false : filter === "active" ? item.status === "В работе" : item.status === "Готово КП"))
+    ? item.status === "Требуется уточнение" : filter === "active" ? !["Закрыто", "КП сформировано"].includes(item.status) : item.status === (filter === "closed" ? "Закрыто" : "КП сформировано")))
     && `${item.client} ${item.destination} ${item.owner}`.toLowerCase().includes(query.trim().toLowerCase()))
 
   return <>
     <PageTitle title="Заявки" summary="Черновики из переписок и подтверждённые заявки клиентов."
-      actions={<><Button variant="outline" asChild><Link to="/tours">Каталог туров</Link></Button>
-        <Button onClick={() => setImporting(true)}><Plus size={18} />Новый диалог</Button></>} />
+      actions={<Button onClick={() => setImporting(true)}><Plus size={18} />Новый диалог</Button>} />
     <section className="surface directory">
       <div className="directory-controls">
         <label className="control search-control"><Search size={16} /><input type="search" aria-label="Поиск по заявкам"
           placeholder="Клиент или направление" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <select className="control" aria-label="Статус заявки" value={filter}
           onChange={(event) => setParams(event.target.value ? { status: event.target.value } : {}, { replace: true })}>
-          <option value="">Все статусы</option><option value="review">На проверку</option>
-          <option value="active">В работе</option><option value="complete">Готово КП</option>
+          <option value="">Все статусы</option><option value="review">Требуется уточнение</option>
+          <option value="active">В работе</option><option value="complete">КП сформировано</option><option value="closed">Закрыто</option>
         </select>
       </div>
       {visible.length ? <table className="responsive-table">
-        <thead><tr><th>Клиент</th><th>Направление</th><th>Бюджет</th>{profile.role === "admin" && <th className="desktop-cell">Менеджер</th>}<th>Статус</th><th className="desktop-cell">Дата</th></tr></thead>
+        <thead><tr><th>Клиент</th><th>Направление</th><th>Бюджет</th><th>Статус</th><th className="desktop-cell">Дата</th></tr></thead>
         <tbody>{visible.map((item, index) => <tr key={item.id}>
           <td className="table-main"><Link className="table-client" to={`/requests/${item.id}`}><Avatar name={item.client} tone={index} /><b>{item.client}</b></Link></td>
-          <td data-label="Направление">{item.destination}</td><td data-label="Бюджет">{displayBudget(item)}</td>
-          {profile.role === "admin" && <td className="desktop-cell">{item.owner}</td>}
-          <td className="table-status"><StatusBadge status={item.status} draft={item.confirmed === false} /></td>
+          <td data-label="Направление">{item.destination || "Уточняется"}</td><td data-label="Бюджет">{displayBudget(item)}</td>
+          <td className="table-status"><StatusBadge status={item.status} /></td>
           <td className="desktop-cell">{shortDate(item.date)}</td>
         </tr>)}</tbody>
       </table> : <Blank title={query || filter ? "Заявки не найдены" : "Заявок пока нет"}>{query || filter
         ? "Измените запрос или сбросьте фильтр." : "Проанализируйте переписку, чтобы добавить первую карточку."}</Blank>}
     </section>
-    {importing && <ImportDialog close={() => setImporting(false)} provider={data.ai_provider} />}
+    {importing && <ImportDialog close={() => setImporting(false)} />}
   </>
 }
 
@@ -76,32 +74,24 @@ function RequestBack() {
   return <Link className="text-link back-link" to="/requests"><ArrowLeft size={16} />К заявкам</Link>
 }
 
-function FixtureRequest({ item }: { item: TravelRequest }) {
-  return <>
-    <PageTitle title={item.client} back={<RequestBack />} summary="Демонстрационная заявка"
-      actions={<Button asChild><Link to={`/conversations?open=${item.conversation_id}`}>Открыть диалог<ArrowRight size={16} /></Link></Button>} />
-    <section className="surface panel">
-      <dl className="record-fields">
-        <div><dt>Направление</dt><dd>{item.destination}</dd></div><div><dt>Вылет</dt><dd>{item.departure}</dd></div>
-        <div><dt>Туристы</dt><dd>{item.adults} взр. · {item.children} дет.</dd></div><div><dt>Бюджет</dt><dd>{displayBudget(item)}</dd></div>
-      </dl>
-    </section>
-  </>
-}
-
-function TripFieldsForm({ info, toursAvailable, saved }: { info: TripDetail; toursAvailable: boolean; saved: () => Promise<void> }) {
+function TripFieldsForm({ info, toursAvailable, saved, searching }: {
+  info: TripDetail; toursAvailable: boolean; saved: () => Promise<void>; searching: boolean
+}) {
   const [fields, setFields] = useState(info.fields)
   const [children, setChildren] = useState(info.fields.children?.length === 0 ? "нет" : info.fields.children?.map((age) => age ?? "?").join(", ") ?? "")
   const [error, setError] = useState("")
   const submit = useMutation({
     mutationFn: (ages: TripFields["children"]) => {
-      const updated = { ...fields, children: ages }
+      const updated = { ...fields, children: ages,
+        alternative_destinations: fields.alternative_destinations?.map((value) => value.trim()).filter(Boolean) ?? null,
+        restrictions: fields.restrictions?.map((value) => value.trim()).filter(Boolean) ?? null,
+      }
       if (info.confirmed && JSON.stringify(updated) === JSON.stringify(info.fields)) return Promise.resolve()
       return api(`/requests/${info.id}`, json("PUT", { fields: updated, revision: info.revision }))
     },
     onSuccess: saved,
   })
-  const locked = !info.editable || submit.isPending
+  const locked = !info.editable || submit.isPending || searching
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -117,7 +107,7 @@ function TripFieldsForm({ info, toursAvailable, saved }: { info: TripDetail; tou
   }
 
   function textField(key: TextField) {
-    return <label className="field">{labels[key]}<input maxLength={160} required={key === "destination"}
+    return <label className="field">{labels[key]}<input maxLength={160}
       placeholder="Уточняется" value={fields[key] ?? ""} data-unknown={fields[key] === null}
       onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} /></label>
   }
@@ -159,10 +149,27 @@ function TripFieldsForm({ info, toursAvailable, saved }: { info: TripDetail; tou
         <section className="trip-section">
           <h3>Предпочтения</h3>
           <div className="form-grid">{textField("meal_type")}{numberField("duration")}</div>
-          <details className="advanced-fields">
+          <details className="advanced-fields" open={Boolean(info.fields.restrictions?.length)}>
             <summary>Добавить детали <ChevronDown size={16} /></summary>
             <div className="form-grid">
               {numberField("budget_min")}{textField("vacation_type")}
+              <label className="field">Альтернативные направления<textarea rows={2} placeholder="По одному на строку"
+                value={fields.alternative_destinations?.join("\n") ?? ""} onChange={(event) =>
+                  setFields({ ...fields, alternative_destinations: event.target.value.split("\n") })} /></label>
+              <label className="field">Категория отеля<select value={fields.hotel_category ?? ""} onChange={(event) => {
+                setFields({ ...fields, hotel_category: Number(event.target.value) || null })
+              }}><option value="">Любая</option>{[1, 2, 3, 4, 5].map((stars) => <option key={stars} value={stars}>{stars}★</option>)}</select></label>
+              {(["required_features", "preferred_features"] as const).map((field) => <label className="field" key={field}>
+                {field === "required_features" ? "Обязательные условия" : "Желательные характеристики"}
+                <select multiple value={fields[field] ?? []} onChange={(event) => {
+                  setFields({ ...fields, [field]: Array.from(event.target.selectedOptions, (option) => option.value) })
+                }}>{["пляж рядом", "бассейн", "детский клуб", "детский бассейн", "пологий вход", "трансфер"]
+                  .map((feature) => <option key={feature}>{feature}</option>)}</select>
+              </label>)}
+              <label className="field">Условия для ручной проверки<textarea rows={2} placeholder="По одному на строку"
+                value={fields.restrictions?.join("\n") ?? ""} onChange={(event) =>
+                  setFields({ ...fields, restrictions: event.target.value.split("\n") })} /></label>
+
               {(["hotel_preferences", "additional_preferences"] as const).map((key) => <label className="field" key={key}>{labels[key]}
                 <textarea rows={2} maxLength={1000} value={fields[key] ?? ""}
                   placeholder="Уточняется" onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} />
@@ -174,7 +181,7 @@ function TripFieldsForm({ info, toursAvailable, saved }: { info: TripDetail; tou
       {(error || submit.error) && <p className="form-error trip-error" role="alert">{error || submit.error?.message}</p>}
       {info.editable && <div className="trip-footer">
         {!toursAvailable && <span className="form-hint">Подбор туров доступен с тарифа Pro.</span>}
-        <Button type="submit" disabled={submit.isPending}>
+        <Button type="submit" disabled={locked}>
           {submit.isPending ? "Сохраняем заявку…" : toursAvailable ? "Подобрать туры" : "Сохранить заявку"}
           {toursAvailable ? <ArrowRight size={16} /> : <Check size={16} />}
         </Button>
@@ -207,6 +214,22 @@ function ActiveRequest({ id, data, profile }: { id: string; data: Workspace; pro
   const [selected, setSelected] = useState<number[]>([])
   const [comment, setComment] = useState("")
   const [generated, setGenerated] = useState<GeneratedProposal>()
+  const search = useMutation({
+    mutationFn: () => api<{ tours: Tour[] }>(`/requests/${id}/tours`, { method: "POST" }),
+    onSuccess: ({ tours }) => {
+      const allowed = new Set(tours.map((tour) => tour.id))
+      setSelected((previous) => previous.filter((tour) => allowed.has(tour)))
+      void cache.invalidateQueries({ queryKey: ["workspace"] })
+      go("tours")
+    },
+  })
+  const closeRequest = useMutation({
+    mutationFn: () => api(`/requests/${id}/close`, { method: "POST" }),
+    onSuccess: async () => {
+      await query.refetch()
+      void cache.invalidateQueries({ queryKey: ["workspace"] })
+    },
+  })
   if (query.isPending) return <Loading label="Загружаем заявку" />
   if (query.isError) return <><PageTitle title="Заявка" back={<RequestBack />} /><ErrorState retry={() => void query.refetch()} /></>
   const info = query.data
@@ -221,7 +244,7 @@ function ActiveRequest({ id, data, profile }: { id: string; data: Workspace; pro
 
   return <>
     <PageTitle title={stageTitle} back={<RequestBack />}
-      summary={phase === "details" ? info.confirmed ? "Подтверждённая заявка" : "Черновик из переписки" : info.client}
+      summary={phase === "details" ? info.closed ? "Заявка закрыта" : info.confirmed ? "Параметры сохранены" : "Черновик из переписки" : info.client}
       actions={phase === "tours" ? <Button variant="outline" onClick={() => go("details")}><ArrowLeft size={16} />К параметрам</Button> : undefined} />
     {canChoose && <nav className="stage-nav" aria-label="Этапы заявки">
       {phases.map(({ id: step, label, icon: Icon }, index) => <div key={step}>
@@ -231,14 +254,22 @@ function ActiveRequest({ id, data, profile }: { id: string; data: Workspace; pro
             <Icon size={16} />{label}</span>}
       </div>)}
     </nav>}
-    {phase === "details" && <TripFieldsForm key={info.revision} info={info} toursAvailable={canChoose} saved={async () => {
+    {search.isPending && <Working>Подбираем подходящие варианты…</Working>}
+    {search.error && phase === "details" && <p className="form-error section-space" role="alert">{search.error.message}</p>}
+    {phase === "details" && <TripFieldsForm key={info.revision} info={info} toursAvailable={canChoose} searching={search.isPending} saved={async () => {
       const updated = await query.refetch()
       void cache.invalidateQueries({ queryKey: ["workspace"] })
-      if (updated.data?.confirmed && canChoose) go("tours")
+      if (updated.data?.confirmed && canChoose) search.mutate()
     }} />}
-    {phase === "tours" && <TourSearch tours={data.tours} fields={info.fields}
+    {phase === "details" && <div className="section-space toolbar">
+      {info.editable && <Button variant="ghost" disabled={closeRequest.isPending} onClick={() => closeRequest.mutate()}>Закрыть заявку</Button>}
+      {data.proposals.filter((proposal) => proposal.request_id === id).map((proposal) =>
+        <Link key={proposal.id} className="text-link" to={`/proposals?open=${proposal.id}`}>КП от {shortDate(proposal.date)}</Link>)}
+      {closeRequest.error && <p className="form-error" role="alert">{closeRequest.error.message}</p>}
+    </div>}
+    {phase === "tours" && <TourSearch tours={search.data?.tours ?? []} fields={info.fields}
       selection={{ ids: selected, update: setSelected, proceed: () => go("proposal") }} />}
-    {phase === "proposal" && <ProposalEditor info={info} profile={profile} catalog={data.tours}
+    {phase === "proposal" && <ProposalEditor info={info} profile={profile} catalog={search.data?.tours ?? []}
       selected={selected} update={setSelected} comment={comment} writeComment={setComment}
       generated={generated} remember={setGenerated} addTours={() => go("tours")} />}
   </>
@@ -246,6 +277,5 @@ function ActiveRequest({ id, data, profile }: { id: string; data: Workspace; pro
 
 export function RequestWorkspace({ data, profile }: { data: Workspace; profile: Profile }) {
   const { id = "" } = useParams()
-  const fixture = data.requests.find((item) => typeof item.id === "number" && String(item.id) === id)
-  return fixture ? <FixtureRequest item={fixture} /> : <ActiveRequest key={id} id={id} data={data} profile={profile} />
+  return <ActiveRequest key={id} id={id} data={data} profile={profile} />
 }

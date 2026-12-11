@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowDown, ArrowLeft, ArrowUp, Check, Download, FileText, Plus, Search, X } from "lucide-react"
 import { Link, useSearchParams } from "react-router-dom"
@@ -45,7 +45,7 @@ function ProposalPreview({ client, profile, info, tours, comment }: {
           <p>{tour.description}</p><b>{rubles(tour.price)}</b></div>
       </div>) : <p className="form-hint">Добавьте тур, чтобы увидеть его в предложении.</p>}
       {comment.trim() && <div className="paper-comment"><h3>Комментарий менеджера</h3><p>{comment}</p></div>}
-      <footer><strong>{profile.name}</strong><span>{profile.email} · {profile.agency.phone}</span>
+      <footer><strong>{profile.name}</strong><span>{profile.email}{profile.agency.phone && ` · ${profile.agency.phone}`}</span>
         <small>Демонстрационные туры, цены и иллюстрации.</small></footer>
     </div>
   </article>
@@ -62,10 +62,15 @@ export function ProposalEditor({ info, profile, catalog, selected, update, comme
   const tours = selected.flatMap((id) => catalog.find((tour) => tour.id === id) ?? [])
   const signature = JSON.stringify([selected, comment.trim(), info.revision])
   const ready = generated?.signature === signature ? generated : undefined
+  const attempt = useRef<{ signature: string; key: string } | null>(null)
   const create = useMutation({
-    mutationFn: () => api<{ id: string }>(`/requests/${info.id}/proposals`, json("POST", {
-      tour_ids: selected, comment: comment.trim(), revision: info.revision,
-    })),
+    mutationFn: () => {
+      if (attempt.current?.signature !== signature) attempt.current = { signature, key: crypto.randomUUID() }
+      return api<{ id: string }>(`/requests/${info.id}/proposals`, {
+        ...json("POST", { tour_ids: selected, comment: comment.trim(), revision: info.revision }),
+        headers: { "Idempotency-Key": attempt.current.key },
+      })
+    },
     onSuccess: ({ id }) => { remember({ id, signature }); void cache.invalidateQueries({ queryKey: ["workspace"] }) },
   })
   const download = useMutation({ mutationFn: downloadPdf })
@@ -164,12 +169,8 @@ export function Proposals({ data }: { data: Workspace }) {
         {query ? "Попробуйте другой запрос." : "Сформируйте подборку на этапе подбора туров."}</Blank>}
     </section>
     {open && <Details title={open.title} subtitle={`${open.client} · ${shortDate(open.date)}`}
-      close={() => setParams({}, { replace: true })} wide={Boolean(open.downloadable)}>
-      {open.downloadable ? <SavedDocument key={open.id} id={String(open.id)} /> : <>
-        <dl className="record-fields"><div><dt>Менеджер</dt><dd>{open.owner}</dd></div>
-          <div><dt>Стоимость</dt><dd>{rubles(open.price)}</dd></div></dl>
-        <p className="form-hint">Это демонстрационная карточка. PDF доступен у сформированных предложений.</p>
-      </>}
+      close={() => setParams({}, { replace: true })} wide>
+      <SavedDocument key={open.id} id={open.id} />
     </Details>}
   </>
 }

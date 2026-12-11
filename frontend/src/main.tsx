@@ -63,8 +63,6 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
   })
   const title = [...primary, ...agency, { to: "/tours", label: "Каталог туров" }, { to: "/profile", label: "Профиль" }, { to: "/plans/compare", label: "Сравнение тарифов" }]
     .find((item) => item.to === pathname)?.label ?? (pathname.startsWith("/requests/") ? "Заявка" : "Обзор")
-  const role = profile.role === "admin" ? "Руководитель" : "Менеджер"
-  const workspace = data.data
 
   useEffect(() => { document.title = `${title} — TourMate` }, [title])
   useEffect(() => { window.scrollTo({ top: 0 }) }, [pathname])
@@ -104,7 +102,7 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
         {logout.isError && <p className="form-error" role="alert">Выход не выполнен.</p>}
         <div className="account">
           <NavLink to="/profile" title="Профиль" aria-label="Профиль" onClick={() => setMenu(false)}>
-            <Avatar name={profile.name} /><span className="sidebar-copy"><b>{profile.name}</b><small>{role}</small></span>
+            <Avatar name={profile.name} /><span className="sidebar-copy"><b>{profile.name}</b><small>Менеджер</small></span>
           </NavLink>
           <Button size="icon" variant="ghost" aria-label="Выйти" title="Выйти" onClick={() => logout.mutate()} disabled={logout.isPending}>
             <LogOut size={18} />
@@ -123,23 +121,20 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
             onClick={() => setMenu(!menu)}><Menu size={21} /></Button>
           <span className="topbar-title">{title}</span>
         </div>
-        <div className="topbar-right"><span className="header-date">{today()}</span>
-          {workspace && <span className={`mode-tag${workspace.ai_provider === "openai" ? " mode-openai" : ""}`}>
-            <i />{workspace.ai_provider === "openai" ? "Анализ OpenAI" : "Демо-анализ"}</span>}
-        </div>
+        <span className="header-date">{today()}</span>
       </header>
       <main className="main-content">
         {data.isPending ? <Loading /> : data.isError ? <ErrorState retry={() => void data.refetch()} /> :
           <Routes>
             <Route index element={<Dashboard profile={profile} data={data.data} />} />
             <Route path="/conversations" element={<Conversations data={data.data} />} />
-            <Route path="/requests" element={<Requests profile={profile} data={data.data} />} />
+            <Route path="/requests" element={<Requests data={data.data} />} />
             <Route path="/requests/:id" element={<RequestWorkspace profile={profile} data={data.data} />} />
             <Route path="/tours" element={<Tours data={data.data} />} />
             <Route path="/proposals" element={<Proposals data={data.data} />} />
-            <Route path="/plans" element={<Plans data={data.data} profile={profile} />} />
+            <Route path="/plans" element={<Plans data={data.data} />} />
             <Route path="/plans/compare" element={<PlanComparison data={data.data} />} />
-            <Route path="/settings" element={<Settings profile={profile} />} />
+            <Route path="/settings" element={<Settings profile={profile} provider={data.data.ai_provider} />} />
             <Route path="/profile" element={<Settings profile={profile} showProfile />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>}
