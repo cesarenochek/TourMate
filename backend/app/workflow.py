@@ -11,6 +11,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, defer
 
 from .ai import AIProvider, AIUnavailable
+from .analysis_rules import reconcile_analysis
 from .catalog import catalog, missing_search
 from .conversation_import import read_messages, save_import
 from .models import Agency, Conversation, Proposal, TravelRequest, User
@@ -71,12 +72,11 @@ def request_details(item: TravelRequest, conversation: Conversation) -> dict:
             "editable": not item.closed_at, "closed": bool(item.closed_at)}
 
 
-def request_status(travel: TravelRequest, proposed: bool):
+def request_status(travel: TravelRequest, fields: TripFields, proposed: bool):
     if travel.closed_at:
         return "Закрыто"
     if proposed:
         return "КП сформировано"
-    fields = TripFields.model_validate(travel.fields)
     if missing_search(fields) or fields.restrictions or (not travel.confirmed and travel.questions):
         return "Требуется уточнение"
     if not travel.confirmed:
@@ -98,20 +98,21 @@ def list_records(session: Session, user: User) -> tuple[list[dict], list[dict], 
     proposed = {(item.request_id, item.request_revision) for item, _ in proposals}
     conversations, requests = [], []
     for conversation, travel in items:
-        fields = travel.fields if travel else {}
-        status = request_status(travel, (travel.id, travel.revision) in proposed or (travel.id, None) in proposed) if travel else "Новый диалог"
+        fields = TripFields.model_validate(travel.fields) if travel else None
+        status = "Новый диалог"
+        if travel:
+            has_proposal = (travel.id, travel.revision) in proposed or (travel.id, None) in proposed
+            status = request_status(travel, fields, has_proposal)
         date = record_date(conversation.created_on, (travel.updated_at if travel else None) or conversation.created_at)
         common = dict(owner=user.name, client=conversation.client,
-                      destination=fields.get("destination"), source=conversation.source, date=date, status=status)
+                      destination=fields.route_label if fields else None, source=conversation.source, date=date, status=status)
         conversations.append(dict(**common, id=conversation.id, message=read_messages(conversation, user.name)[-1]["text"],
                                   request_id=travel.id if travel else None))
-        if travel:
-            children = fields.get("children")
-            duration = fields.get("duration")
-            requests.append(dict(**common, id=travel.id, conversation_id=conversation.id, adults=fields.get("adults"),
-                                 children=len(children) if children is not None else None,
-                                 budget=fields.get("budget_max"), currency=fields.get("currency"),
-                                 departure=fields.get("departure_city"), duration=f"{duration} ноч." if duration else None,
+        if travel and fields:
+            requests.append(dict(**common, id=travel.id, conversation_id=conversation.id, adults=fields.adults,
+                                 children=len(fields.children) if fields.children is not None else None,
+                                 budget=fields.budget_max, currency=fields.currency,
+                                 departure=fields.departure_city, duration=fields.duration_label,
                                  confirmed=travel.confirmed))
     return sorted(conversations, key=lambda row: row["date"], reverse=True), sorted(
         requests, key=lambda row: row["date"], reverse=True), [
@@ -177,12 +178,13 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
             raise HTTPException(409, "Заявка уже сохранена. Измените параметры в карточке.")
         revision = existing.revision if existing else None
         record_id = existing.id if existing else str(uuid4())
-        text = json.dumps({"client": item.client, "manager": user.name,
-                           "messages": read_messages(item, user.name)}, ensure_ascii=False)
+        client = item.client
+        messages = read_messages(item, user.name)
+        text = json.dumps({"client": client, "manager": user.name, "messages": messages}, ensure_ascii=False)
         session.rollback()
         started = perf_counter()
         try:
-            result = ai.analyze(text)
+            result = reconcile_analysis(ai.analyze(text), messages, client)
         except AIUnavailable as error:
             raise HTTPException(502, str(error)) from error
         duration = int((perf_counter() - started) * 1000)
@@ -261,7 +263,7 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
             raise HTTPException(422, "Один из туров не соответствует сохранённым условиям заявки.")
         tours = [eligible[tour_id] for tour_id in payload.tour_ids]
         agency = session.get(Agency, user.agency_id)
-        title = f"Предложение · {fields.destination}"
+        title = f"Предложение · {fields.route_label}"[:200]
         client, manager = conversation.client, {"name": user.name, "email": user.email}
         agency_info = {"name": agency.name, "phone": agency.phone}
         day, key_pdf = current_date(), str(uuid4())

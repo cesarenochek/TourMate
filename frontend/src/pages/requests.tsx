@@ -13,13 +13,14 @@ import { TourSearch } from "./tours"
 const labels = {
   destination: "Направление", departure_city: "Город вылета", date_from: "Дата начала",
   date_to: "Дата окончания", duration: "Ночей", adults: "Взрослых", children: "Возраст детей",
+  duration_max: "Ночей до", period_note: "Ориентир по датам",
   budget_min: "Бюджет от", budget_max: "Бюджет до", currency: "Валюта", meal_type: "Питание",
   hotel_preferences: "Пожелания к отелю", vacation_type: "Тип отдыха", additional_preferences: "Другие пожелания",
 }
 
 const currencies = ["RUB", "USD", "EUR", "AED", "TRY", "THB", "CNY", "KZT", "GEL", "VND", "EGP"]
-type TextField = "destination" | "departure_city" | "meal_type" | "vacation_type"
-type NumericField = "duration" | "adults" | "budget_min" | "budget_max"
+type TextField = "destination" | "departure_city" | "meal_type" | "vacation_type" | "period_note"
+type NumericField = "duration" | "duration_max" | "adults" | "budget_min" | "budget_max"
 type Phase = "details" | "tours" | "proposal"
 
 function displayBudget(item: TravelRequest) {
@@ -112,7 +113,7 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
     const original = info.ai_fields
     if (!original) return title
     const edited = key === "children" ? agesText(original.children) !== children
-      : JSON.stringify(fields[key]) !== JSON.stringify(original[key])
+      : JSON.stringify(fields[key] ?? null) !== JSON.stringify(original[key] ?? null)
     return <span className="field-caption">{title}{edited && <small>Вручную</small>}</span>
   }
   const [error, setError] = useState("")
@@ -135,6 +136,10 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (locked) return
+    if (fields.duration_max != null && (!fields.duration || fields.duration_max < fields.duration)) {
+      setError("Укажите число ночей от меньшего к большему. Для точного срока оставьте «Ночей до» пустым.")
+      return
+    }
     const entries = children.trim().toLowerCase()
     const ages = !entries ? null : entries === "нет" ? [] : entries.split(",").map((part) => part.trim())
     if (ages?.some((age) => !/^(?:\?|[0-9]|1[0-7])$/.test(age))) {
@@ -151,14 +156,15 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
 
   function textField(key: TextField) {
     return <label className="field">{fieldLabel(key, labels[key])}<input maxLength={160}
-      placeholder="Уточняется" value={fields[key] ?? ""} data-unknown={fields[key] === null}
+      placeholder={key === "period_note" ? "Если даты примерные" : "Уточняется"} value={fields[key] ?? ""}
+      data-unknown={fields[key] === null && key !== "period_note"}
       onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} /></label>
   }
 
   function numberField(key: NumericField) {
-    return <label className="field">{fieldLabel(key, labels[key])}<input type="number" step={1} min={key.startsWith("budget") ? 0 : 1}
-      max={key === "adults" ? 99 : key === "duration" ? 365 : 1_000_000_000}
-      placeholder="Уточняется" value={fields[key] ?? ""} data-unknown={fields[key] === null}
+    return <label className="field">{fieldLabel(key, key === "duration" && fields.duration_max ? "Ночей от" : labels[key])}<input type="number" step={1} min={key.startsWith("budget") ? 0 : 1}
+      max={key === "adults" ? 99 : key.startsWith("duration") ? 365 : 1_000_000_000}
+      placeholder={key === "duration_max" ? "—" : "Уточняется"} value={fields[key] ?? ""} data-unknown={fields[key] === null && key !== "duration_max"}
       onChange={(event) => setFields({ ...fields, [key]: event.target.value === "" ? null : Number(event.target.value) })} /></label>
   }
 
@@ -169,7 +175,12 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
         <section className="trip-section">
           <h3>Маршрут и даты</h3>
           <div className="form-grid">
-            {textField("destination")}{textField("departure_city")}
+            {textField("destination")}
+            <label className="field">{fieldLabel("alternative_destinations", "Другие направления")}
+              <input placeholder="Через запятую" value={fields.alternative_destinations?.join(",") ?? ""}
+                onChange={(event) => setFields({ ...fields, alternative_destinations: event.target.value.split(",") })} />
+            </label>
+            {textField("departure_city")}{textField("period_note")}
             {(["date_from", "date_to"] as const).map((key) => <label key={key} className="field">{fieldLabel(key, labels[key])}
               <input type="date" value={fields[key] ?? ""} data-unknown={fields[key] === null}
                 onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} />
@@ -187,11 +198,12 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
               <label className="field">{fieldLabel("currency", "Валюта")}<select value={fields.currency ?? ""} data-unknown={fields.currency === null}
                 onChange={(event) => setFields({ ...fields, currency: event.target.value || null })}>
                 <option value="">Уточняется</option>{currencies.map((currency) => <option key={currency}>{currency}</option>)}</select></label></div>
+            {fields.budget_note && <p className="form-hint budget-note">{fields.budget_note}</p>}
           </section>
         </div>
         <section className="trip-section">
           <h3>Размещение и питание</h3>
-          <div className="form-grid stay-fields">{textField("meal_type")}{numberField("duration")}
+          <div className="form-grid stay-fields">{textField("meal_type")}{numberField("duration")}{numberField("duration_max")}
               <label className="field">{fieldLabel("hotel_category", "Категория отеля")}<select value={fields.hotel_category ?? ""} onChange={(event) => {
                 setFields({ ...fields, hotel_category: Number(event.target.value) || null })
               }}><option value="">Любая</option>{[1, 2, 3, 4, 5].map((stars) => <option key={stars} value={stars}>{stars}★</option>)}</select></label>
@@ -210,13 +222,13 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
               </label>
             })}
           </fieldset>)}
-          <details className="advanced-fields" open={Boolean(info.fields.restrictions?.length)}>
+          <details className="advanced-fields" open={Boolean(info.fields.restrictions?.length || info.fields.additional_preferences || info.fields.hotel_preferences)}>
             <summary>Дополнительные параметры <ChevronDown size={16} /></summary>
             <div className="form-grid">
               {numberField("budget_min")}{textField("vacation_type")}
-              <label className="field">{fieldLabel("alternative_destinations", "Альтернативные направления")}<textarea rows={2} placeholder="По одному на строку"
-                value={fields.alternative_destinations?.join("\n") ?? ""} onChange={(event) =>
-                  setFields({ ...fields, alternative_destinations: event.target.value.split("\n") })} /></label>
+              <label className="field">{fieldLabel("budget_note", "Комментарий к бюджету")}
+                <textarea rows={2} maxLength={160} placeholder="Для менеджера" value={fields.budget_note ?? ""}
+                  onChange={(event) => setFields({ ...fields, budget_note: event.target.value || null })} /></label>
               <label className="field">{fieldLabel("restrictions", "Условия для ручной проверки")}<textarea rows={2} placeholder="По одному на строку"
                 value={fields.restrictions?.join("\n") ?? ""} onChange={(event) =>
                   setFields({ ...fields, restrictions: event.target.value.split("\n") })} /></label>

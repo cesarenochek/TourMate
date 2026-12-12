@@ -195,7 +195,8 @@ a.table-client:hover { color: var(--blue-text); }
 
 .field-caption { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; }
 .field-caption small { color: var(--green); font-weight: 550; font-size: 11px; }
-.stay-fields { grid-template-columns: 1.4fr .7fr 1fr; }
+.budget-note { margin-top: 6px; overflow-wrap: anywhere; }
+.stay-fields { grid-template-columns: 1.45fr .8fr .8fr 1.2fr; }
 .feature-set { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 15px; }
 .feature-set legend { margin-bottom: 6px; font-size: 13px; font-weight: 600; }
 .feature-set label {
@@ -250,7 +251,7 @@ a.table-client:hover { color: var(--blue-text); }
   .overview-aside { gap: 12px; }
   .thread-heading .status { display: none; }
   .stay-fields { grid-template-columns: 1fr 1fr; }
-  .stay-fields > label:first-child { grid-column: 1 / -1; }
+  .stay-fields > label:first-child, .stay-fields > label:last-child { grid-column: 1 / -1; }
   .metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
   .metric { padding: 11px 12px; }
   .dashboard-row { padding-inline: 11px; gap: 7px; }

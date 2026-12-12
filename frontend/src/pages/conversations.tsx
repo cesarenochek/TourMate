@@ -125,7 +125,8 @@ function ConversationPanel({ conversation, provider, proposal, back }: {
     },
     onSuccess: async ({ id }) => {
       retryKey.current = null
-      await Promise.all([cache.invalidateQueries({ queryKey: ["workspace"] }), cache.invalidateQueries({ queryKey: ["dialog", key] })])
+      await Promise.all([cache.invalidateQueries({ queryKey: ["workspace"] }), cache.invalidateQueries({ queryKey: ["dialog", key] }),
+        cache.invalidateQueries({ queryKey: ["trip", id] })])
       navigate(`/requests/${id}`)
     },
     onError: () => { void cache.invalidateQueries({ queryKey: ["workspace"] }) },
@@ -147,8 +148,9 @@ function ConversationPanel({ conversation, provider, proposal, back }: {
       ? <ErrorState retry={() => void detail.refetch()} message="Не удалось загрузить переписку." />
       : <div className="chat-log">
         {messages.map((message, index) => <article
-          className={message.author === conversation.owner || message.author?.toLowerCase() === "менеджер"
-            ? "message-bubble outgoing" : "message-bubble"} key={index}>
+          className={(message.role ? message.role === "менеджер"
+            : message.author === conversation.owner || message.author?.toLowerCase() === "менеджер")
+              ? "message-bubble outgoing" : "message-bubble"} key={index}>
           <div className="message-meta"><strong>{message.author ?? "Переписка"}</strong>
             {message.date && <time dateTime={message.date}>{message.date.replace("T", " ").slice(0, 16)}</time>}</div>
           <p>{message.text}</p>

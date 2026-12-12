@@ -32,12 +32,12 @@ def render_proposal(*, title, client, agency, manager, fields: TripFields, tours
     budgets = [f"{value:,}".replace(",", " ") for value in (fields.budget_min, fields.budget_max)
                if value is not None]
     trip = [
-        ("Направление", fields.destination or "Уточняется"),
+        ("Направление", fields.route_label or "Уточняется"),
         ("Вылет", fields.departure_city or "Уточняется"),
         ("Даты", travel_period),
         ("Туристы", ", ".join(party)),
         ("Питание", fields.meal_type or "Уточняется"),
-        ("Продолжительность", f"{fields.duration} ноч." if fields.duration else "Уточняется"),
+        ("Продолжительность", fields.duration_label or "Уточняется"),
     ]
     if budgets:
         if len(budgets) == 1:

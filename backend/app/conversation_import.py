@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import datetime
 from hashlib import sha256
 from time import time
@@ -31,15 +32,31 @@ def message_date(value: object) -> str | None:
     return None
 
 
+TIME_PREFIX = re.compile(r"^\[((?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)\]\s*")
+ROLE_SUFFIX = re.compile(r"\((клиент|менеджер)\)$", re.I)
+
+
 def split_transcript(content: str, client: str, manager: str) -> list[dict]:
-    """Recognize labelled TXT lines. Keep free text, timestamps and continuations intact."""
+    """Keep clock-only timestamps and carry explicit speaker roles across TXT messages."""
     speakers = {client.casefold(), manager.casefold(), "менеджер", "клиент",
                 " ".join(reversed(client.casefold().split()))}
+    roles = {}
     messages = []
     for line in content.lstrip("\ufeff").splitlines():
-        author, separator, body = line.partition(":")
-        if separator and body.strip() and author.strip().casefold() in speakers:
-            messages.append({"text": body.strip(), "author": author.strip(), "date": None})
+        stripped = line.strip()
+        clock = TIME_PREFIX.match(stripped)
+        prefix, separator, body = stripped[clock.end() if clock else 0:].partition(":")
+        label = ROLE_SUFFIX.search(prefix.strip())
+        author = ROLE_SUFFIX.sub("", prefix.strip()).strip()
+        name = author.casefold()
+        if (separator and body.strip() and 0 < len(author) <= 160
+                and (label or clock or name in roles or name in speakers)):
+            if label:
+                roles[name] = label[1].casefold()
+            message = {"text": body.strip(), "author": author, "date": clock[1] if clock else None}
+            if name in roles:
+                message["role"] = roles[name]
+            messages.append(message)
         elif messages:
             messages[-1]["text"] += "\n" + line
         elif line.strip():

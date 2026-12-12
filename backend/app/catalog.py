@@ -61,7 +61,8 @@ class CatalogTourProvider:
                     or tour["date_from"] < fields.date_from.isoformat()
                     or tour["date_to"] > fields.date_to.isoformat()
                     or tour["capacity"] < party
-                    or (fields.duration is not None and tour["nights"] != fields.duration)
+                    or (fields.duration is not None
+                        and not fields.duration <= tour["nights"] <= (fields.duration_max or fields.duration))
                     or (fields.budget_min is not None and tour["price"] < fields.budget_min)
                     or (fields.budget_max is not None and tour["price"] > fields.budget_max)
                     or (fields.meal_type and normalize(fields.meal_type) != normalize(tour["meal"]))
@@ -74,6 +75,11 @@ class CatalogTourProvider:
 
     def empty_reason(self, fields: TripFields) -> str:
         # Only diagnose the empty result. Never return offers outside the confirmed budget.
+        if fields.date_from and fields.date_to and not any(
+            tour["date_from"] >= fields.date_from.isoformat() and tour["date_to"] <= fields.date_to.isoformat()
+            for tour in TOURS
+        ):
+            return "В тестовом каталоге нет туров на этот период. Цены и места у туроператоров не проверялись."
         if fields.budget_max is not None:
             alternatives = self.search(fields.model_copy(update={"budget_max": None}))
             if alternatives:

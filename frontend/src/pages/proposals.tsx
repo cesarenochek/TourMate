@@ -13,6 +13,8 @@ function ProposalPreview({ client, profile, info, tours, comment }: {
   client: string; profile: Profile; info: TripDetail; tours: Tour[]; comment: string
 }) {
   const { fields } = info
+  const route = [fields.destination, ...fields.alternative_destinations ?? []].filter(Boolean).join(" или ")
+  const nights = fields.duration_max && fields.duration_max !== fields.duration ? `${fields.duration}–${fields.duration_max}` : fields.duration
   const displayDate = (value: string | null) => value ? value.split("-").reverse().join(".") : "Уточняется"
   const dates = fields.date_from || fields.date_to ? `${displayDate(fields.date_from)} — ${displayDate(fields.date_to)}` : "Уточняются"
   const party = [fields.adults === null ? "Состав уточняется" : `Взрослых: ${fields.adults}`]
@@ -22,17 +24,17 @@ function ProposalPreview({ client, profile, info, tours, comment }: {
   const budgetCurrency = fields.currency === "RUB" ? " ₽" : fields.currency ? ` ${fields.currency}` : ""
   const budget = budgetValues.length ? budgetPrefix + budgetValues.join(" — ") + budgetCurrency : ""
   const summary = [
-    ["Направление", fields.destination || "Уточняется"],
+    ["Направление", route || "Уточняется"],
     ["Город вылета", fields.departure_city || "Уточняется"],
     ["Даты", dates],
     ["Туристы", party.join(", ")],
     ["Питание", fields.meal_type || "Уточняется"],
-    ["Продолжительность", fields.duration ? `${fields.duration} ноч.` : "Уточняется"],
+    ["Продолжительность", nights ? `${nights} ноч.` : "Уточняется"],
     ...(budget ? [["Бюджет", budget]] : []),
     ...(fields.hotel_preferences ? [["Отель", fields.hotel_preferences]] : []),
   ]
   return <article className="proposal-paper" aria-label="Макет предложения">
-    <header><span className="paper-brand"><img src="/tourmate-mark.webp" alt="TourMate" />{profile.agency.name}</span><h2>{fields.destination ? `Предложение · ${fields.destination}` : "Предложение о поездке"}</h2><p>{client}, вот ваша подборка туров.</p></header>
+    <header><span className="paper-brand"><img src="/tourmate-mark.webp" alt="TourMate" />{profile.agency.name}</span><h2>{route ? `Предложение · ${route}` : "Предложение о поездке"}</h2><p>{client}, вот ваша подборка туров.</p></header>
     <dl className="paper-summary">
       {summary.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>

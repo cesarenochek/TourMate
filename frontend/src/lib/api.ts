@@ -58,6 +58,7 @@ export class ApiError extends Error {
 export type TripFields = {
   destination: string | null; departure_city: string | null; date_from: string | null
   date_to: string | null; duration: number | null; adults: number | null; children: (number | null)[] | null
+  duration_max: number | null; period_note: string | null; budget_note: string | null
   budget_min: number | null; budget_max: number | null; currency: string | null; meal_type: string | null
   hotel_preferences: string | null; vacation_type: string | null; additional_preferences: string | null
   alternative_destinations: string[] | null; hotel_category: number | null
@@ -139,7 +140,7 @@ export function clearPrivateQueries(client: QueryClient) {
 }
 
 export type ConversationDetail = {
-  messages: { text: string; author: string | null; date: string | null }[]
+  messages: { text: string; author: string | null; date: string | null; role?: "клиент" | "менеджер" }[]
   request_id: string | null
   editable: boolean
   confirmed: boolean

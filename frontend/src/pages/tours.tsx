@@ -14,7 +14,8 @@ function tripCriteria(fields?: TripFields): Criteria {
   if (!fields) return emptyCriteria
   const guests = fields.adults === null ? "" : String(fields.adults + (fields.children?.length ?? 0))
   return {
-    destination: fields.destination ?? "", from: fields.date_from ?? "", to: fields.date_to ?? "", guests,
+    destination: [fields.destination, ...fields.alternative_destinations ?? []].filter(Boolean).join(" или "),
+    from: fields.date_from ?? "", to: fields.date_to ?? "", guests,
     budget: fields.currency === "RUB" && fields.budget_max !== null ? String(fields.budget_max) : "",
   }
 }
@@ -32,7 +33,7 @@ function matchingReasons(tour: Tour, criteria: Criteria, fields?: TripFields) {
   if (criteria.destination && matchesDestination(tour, criteria.destination)) reasons.push("По направлению")
   if (criteria.budget && tour.price <= Number(criteria.budget)) reasons.push("В бюджете")
   if (fields?.meal_type && tour.meal.toLowerCase() === fields.meal_type.toLowerCase()) reasons.push("Подходит питание")
-  if (fields?.duration === tour.nights) reasons.push("Совпадает длительность")
+  if (fields?.duration && tour.nights >= fields.duration && tour.nights <= (fields.duration_max ?? fields.duration)) reasons.push("Совпадает длительность")
   return reasons
 }
 
