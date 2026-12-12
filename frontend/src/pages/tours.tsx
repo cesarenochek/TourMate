@@ -36,17 +36,18 @@ function matchingReasons(tour: Tour, criteria: Criteria, fields?: TripFields) {
   return reasons
 }
 
-function TourCard({ tour, reasons, selection, show }: {
-  tour: Tour; reasons: string[]; selection?: Selection; show: () => void
+function TourCard({ tour, reasons, selection, show, fields }: {
+  tour: Tour; fields?: TripFields; reasons: string[]; selection?: Selection; show: () => void
 }) {
   const selected = selection?.ids.includes(tour.id) ?? false
   return <article className={`tour-card surface${selected ? " tour-selected" : ""}`}>
     <img className="tour-image" src={tourPhoto(tour)} alt={`Иллюстрация к туру ${tour.hotel}`} loading="lazy" />
     <div className="tour-copy">
-      <p className="tour-location"><MapPin size={14} />{tour.country} · {tour.resort} · вылет из {tour.departure_city}</p>
+      <p className="tour-location"><MapPin size={14} />{tour.country} · {tour.resort} · Вылет — {tour.departure_city}</p>
       <h3>{tour.hotel} <span className="tour-stars"><Star size={13} fill="currentColor" />{tour.stars}</span></h3>
       <p className="tour-dates"><CalendarDays size={14} />{shortDate(tour.date_from)} — {shortDate(tour.date_to)} · {tour.nights} ноч.</p>
-      <p className="tour-meal">{tour.meal}</p>
+      <p className="tour-meal">{tour.meal}{fields && <> · Взрослых {fields.adults} · Детей {fields.children?.length}</>}</p>
+      <p className="tour-description">{tour.description}</p>
       {reasons.length > 0 && <p className="tour-reason"><Check size={15} />{reasons.join(" · ")}</p>}
       <button className="text-link start-link" type="button" onClick={show} aria-label={`Подробнее о ${tour.hotel}`}>Подробнее<ChevronDown size={14} /></button>
     </div>
@@ -82,7 +83,9 @@ function TourComparison({ tours, close }: { tours: Tour[]; close: () => void }) 
   </Details>
 }
 
-export function TourSearch({ tours, fields, selection }: { tours: Tour[]; fields?: TripFields; selection?: Selection }) {
+export function TourSearch({ tours, fields, selection, emptyReason }: {
+  tours: Tour[]; fields?: TripFields; selection?: Selection; emptyReason?: string | null
+}) {
   const [values, setValues] = useState(() => tripCriteria(fields))
   const [criteria, setCriteria] = useState(values)
   const [sort, setSort] = useState("match")
@@ -149,9 +152,9 @@ export function TourSearch({ tours, fields, selection }: { tours: Tour[]; fields
         </select>
       </div>
     </div>
-    {results.length ? <div className="tour-results">{results.map((tour) => <TourCard key={tour.id} tour={tour}
-      reasons={selection ? ["По условиям заявки", ...(tour.matched_preferences ?? [])] : matchingReasons(tour, criteria, fields)} selection={selection} show={() => setDetail(tour)} />)}</div>
-      : <div className="surface"><Blank title="Подходящих туров не найдено">{selection && !tours.length ? "Проверьте даты, вылет, бюджет и обязательные условия в заявке."
+    {results.length ? <div className="tour-results">{results.map((tour) => <TourCard key={tour.id} tour={tour} fields={fields}
+      reasons={selection ? ["Подходит по заявке", ...(tour.matched_preferences ?? [])] : matchingReasons(tour, criteria, fields)} selection={selection} show={() => setDetail(tour)} />)}</div>
+      : <div className="surface"><Blank title="Подходящих туров не найдено">{selection && !tours.length ? <>{emptyReason} Вернитесь к параметрам, чтобы изменить условия.</>
         : <>Измените фильтры списка.<div><Button variant="outline" onClick={clear}>Сбросить фильтры</Button></div></>}</Blank></div>}
     {selection && selected.length > 0 && <div className="selection-bar" aria-live="polite">
       <strong>Выбрано {selected.length} из 6</strong>

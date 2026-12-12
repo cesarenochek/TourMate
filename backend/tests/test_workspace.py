@@ -33,11 +33,19 @@ def test_authentication_and_revocation(client, database_url):
     assert client.get("/api/me", headers={"Cookie": f"{COOKIE}={token}"}).status_code == 401
 
 
-def test_only_manager_is_seeded_and_workspace_starts_empty(client, database_url):
+def test_manager_starts_with_three_unprocessed_conversations(client, database_url):
     assert login(client).status_code == 200
     data = client.get("/api/workspace")
     assert data.headers["Cache-Control"] == "no-store"
-    assert all(not data.json()[key] for key in ("conversations", "requests", "proposals"))
+    workspace = data.json()
+    dialogs = workspace["conversations"]
+    assert sorted(item["client"] for item in dialogs) == ["Асташов Владислав", "Сильнова Надежда", "Яровая Даниела"]
+    assert all(item["status"] == "Новый диалог" and item["owner"] == "Юлий Колчанов" for item in dialogs)
+    assert not workspace["requests"] and not workspace["proposals"]
+    assert workspace["quota"]["ai_used"] == workspace["quota"]["pdf_used"] == 0
+    key = next(item["id"] for item in dialogs if item["client"] == "Сильнова Надежда")
+    messages = client.get(f"/api/conversations/{key}").json()["messages"]
+    assert [message["author"] for message in messages] == ["Сильнова Надежда", "Юлий Колчанов", "Сильнова Надежда"]
     engine = make_engine(database_url)
     with Session(engine) as session:
         manager = session.get(User, 1)
@@ -90,4 +98,20 @@ def test_seed_updates_existing_demo_identities_without_resetting_password(databa
         assert manager.password_hash == old_hash
         assert staff.email == "private@example.test"
         assert agency.email == "hello@hse.travel"
+    engine.dispose()
+
+
+def test_conversation_seed_can_be_enabled_later(tmp_path, monkeypatch):
+    from app.models import Base, Conversation
+
+    monkeypatch.setenv("TOURMATE_SEED_CONVERSATIONS", "false")
+    engine = make_engine(f"sqlite:///{tmp_path / 'empty.sqlite3'}")
+    Base.metadata.create_all(engine)
+    with Session(engine) as session:
+        seed_demo(session, seed_conversations=Settings.from_env().seed_conversations)
+        assert session.get(User, 1).plan == "Pro"
+        assert not session.scalars(select(Conversation)).all()
+        seed_demo(session)
+        seed_demo(session, seed_conversations=False)
+        assert len(session.scalars(select(Conversation)).all()) == 3
     engine.dispose()

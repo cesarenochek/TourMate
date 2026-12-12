@@ -9,7 +9,7 @@ export type Profile = {
   agency: { name: string; email: string; phone: string }
 }
 
-export const statuses = ["Требуется анализ", "Требуется уточнение", "Готова к подбору", "Туры подобраны", "КП сформировано", "Закрыто"] as const
+export const statuses = ["Новый диалог", "На проверке", "Требуется уточнение", "Готова к подбору", "Туры подобраны", "КП сформировано", "Закрыто"] as const
 export type Status = typeof statuses[number]
 export type Conversation = {
   id: string
@@ -67,6 +67,7 @@ export type TripFields = {
 export type TripDetail = {
   id: string; client: string; conversation_id: string; fields: TripFields
   missing_fields: (keyof TripFields)[]; questions: string[]; provider: "mock" | "openai"
+  ai_fields: TripFields | null
   confirmed: boolean; revision: number; editable: boolean; closed: boolean; search_missing: string[]
 }
 
@@ -127,6 +128,13 @@ export async function downloadPdf(id: string) {
 }
 
 export function clearPrivateQueries(client: QueryClient) {
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith("tourmate-draft:")) sessionStorage.removeItem(key)
+    }
+  } catch {
+    // Storage may be disabled in the browser.
+  }
   client.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== "me" && queryKey[0] !== "config" })
 }
 

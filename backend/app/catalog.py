@@ -1,5 +1,7 @@
 """Тестовые предложения с явными датами, ценами и характеристиками."""
 
+from .travel_schema import TripFields
+
 TOURS = (
     {"id": 301, "departure_city": "Москва", "features": ["пляж рядом", "бассейн", "детский клуб"], "country": "Турция", "resort": "Белек", "hotel": "Pine Bay Resort",
      "stars": 5, "nights": 7, "meal": "Всё включено", "price": 186000,
@@ -23,10 +25,6 @@ TOURS = (
      "description": "Курорт на берегу с тихим семейным бассейном, садом и песчаным пляжем."},
 )
 
-
-from .travel_schema import TripFields
-
-FEATURES = ("пляж рядом", "бассейн", "детский клуб", "детский бассейн", "пологий вход", "трансфер")
 
 
 def normalize(value: str) -> str:
@@ -73,6 +71,16 @@ class CatalogTourProvider:
             matched = sorted(features & preferred)
             results.append({**tour, "matched_preferences": matched})
         return sorted(results, key=lambda offer: (-len(offer["matched_preferences"]), offer["price"]))
+
+    def empty_reason(self, fields: TripFields) -> str:
+        # Only diagnose the empty result. Never return offers outside the confirmed budget.
+        if fields.budget_max is not None:
+            alternatives = self.search(fields.model_copy(update={"budget_max": None}))
+            if alternatives:
+                minimum = min(offer["price"] for offer in alternatives)
+                amount = f"{minimum:,}".replace(",", " ")
+                return f"По остальным условиям цены начинаются от {amount} ₽. Это выше бюджета клиента."
+        return "Проверьте направление, даты, город вылета, состав группы и обязательные условия."
 
 
 catalog = CatalogTourProvider()

@@ -19,7 +19,7 @@ function ProposalPreview({ client, profile, info, tours, comment }: {
   if (fields.children !== null) party.push(`детей: ${fields.children.length}`)
   const budgetValues = [fields.budget_min, fields.budget_max].filter((value): value is number => value !== null).map(formatNumber)
   const budgetPrefix = budgetValues.length === 1 ? (fields.budget_min === null ? "до " : "от ") : ""
-  const budgetCurrency = fields.currency ? ` ${fields.currency}` : ""
+  const budgetCurrency = fields.currency === "RUB" ? " ₽" : fields.currency ? ` ${fields.currency}` : ""
   const budget = budgetValues.length ? budgetPrefix + budgetValues.join(" — ") + budgetCurrency : ""
   const summary = [
     ["Направление", fields.destination || "Уточняется"],
@@ -32,7 +32,7 @@ function ProposalPreview({ client, profile, info, tours, comment }: {
     ...(fields.hotel_preferences ? [["Отель", fields.hotel_preferences]] : []),
   ]
   return <article className="proposal-paper" aria-label="Макет предложения">
-    <header><span>{profile.agency.name}</span><h2>{fields.destination ? `Предложение · ${fields.destination}` : "Предложение о поездке"}</h2><p>Клиент · {client}</p></header>
+    <header><span className="paper-brand"><img src="/tourmate-mark.webp" alt="TourMate" />{profile.agency.name}</span><h2>{fields.destination ? `Предложение · ${fields.destination}` : "Предложение о поездке"}</h2><p>{client}, вот ваша подборка туров.</p></header>
     <dl className="paper-summary">
       {summary.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
@@ -42,7 +42,9 @@ function ProposalPreview({ client, profile, info, tours, comment }: {
         <img src={tourPhoto(tour)} alt="" />
         <div><strong>{tour.hotel} · {tour.stars}★</strong><small>{tour.resort} · {tour.nights} ноч. · {tour.meal}</small>
           <small>{displayDate(tour.date_from)} — {displayDate(tour.date_to)}</small>
-          <p>{tour.description}</p><b>{rubles(tour.price)}</b></div>
+          <p>{tour.description}</p>
+          {!!tour.matched_preferences?.length && <small>По вашим пожеланиям · {tour.matched_preferences.join(", ")}</small>}
+          <b>{rubles(tour.price)}</b></div>
       </div>) : <p className="form-hint">Добавьте тур, чтобы увидеть его в предложении.</p>}
       {comment.trim() && <div className="paper-comment"><h3>Комментарий менеджера</h3><p>{comment}</p></div>}
       <footer><strong>{profile.name}</strong><span>{profile.email}{profile.agency.phone && ` · ${profile.agency.phone}`}</span>

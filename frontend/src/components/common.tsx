@@ -16,7 +16,7 @@ export function Avatar({ name, tone = 0 }: { name: string; tone?: number }) {
 
 export function StatusBadge({ status }: { status: Status }) {
   const tones: Record<Status, string> = {
-    "Требуется анализ": "new", "Требуется уточнение": "progress", "Готова к подбору": "new",
+    "Новый диалог": "new", "На проверке": "progress", "Требуется уточнение": "progress", "Готова к подбору": "new",
     "Туры подобраны": "new", "КП сформировано": "done", "Закрыто": "closed",
   }
   return <span className={`status status-${tones[status]}`}>{status}</span>
@@ -55,8 +55,8 @@ export function Details({ title, subtitle, close, children, wide = false, busy =
   const ref = useRef<HTMLDialogElement>(null)
   const heading = useId()
   useEffect(() => { ref.current?.showModal() }, [])
-  return <dialog ref={ref} className={wide ? "detail-dialog detail-wide" : "detail-dialog"} aria-labelledby={heading} onClose={close}
-    onCancel={(event) => { if (busy) event.preventDefault() }}
+  return <dialog ref={ref} className={wide ? "detail-dialog detail-wide" : "detail-dialog"} aria-labelledby={heading}
+    onCancel={(event) => { event.preventDefault(); if (!busy) close() }}
     onClick={(event) => { if (!busy && event.target === event.currentTarget) close() }}>
     <header className="dialog-header"><div><h2 id={heading}>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>
       <Button size="icon" variant="ghost" aria-label="Закрыть" onClick={close} disabled={busy}><X size={20} /></Button>

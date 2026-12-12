@@ -7,16 +7,16 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, defer
 
 from .ai import AIProvider, AIUnavailable
 from .catalog import catalog, missing_search
-from .conversation_import import parse_import
+from .conversation_import import read_messages, save_import
 from .models import Agency, Conversation, Proposal, TravelRequest, User
 from .pdf import render_proposal
 from .travel_schema import ConfirmRequest, ConversationImport, ProposalCreate, TripFields
-from .usage import check_quota, current_date, debit, insert_ignoring_conflicts, saved_operation
+from .usage import check_quota, current_date, debit, saved_operation
 
 logger = logging.getLogger("uvicorn.error.tourmate")
 
@@ -57,7 +57,7 @@ def find_request(session: Session, user: User, key: str):
 def request_details(item: TravelRequest, conversation: Conversation) -> dict:
     fields = TripFields.model_validate(item.fields)
     return {"id": item.id, "client": conversation.client, "conversation_id": conversation.id,
-            "fields": fields.model_dump(mode="json"), "missing_fields": item.missing_fields,
+            "fields": fields.model_dump(mode="json"), "ai_fields": item.ai_fields, "missing_fields": item.missing_fields,
             "search_missing": missing_search(fields), "questions": item.questions,
             "provider": item.provider, "confirmed": item.confirmed, "revision": item.revision,
             "editable": not item.closed_at, "closed": bool(item.closed_at)}
@@ -69,29 +69,33 @@ def request_status(travel: TravelRequest, proposed: bool):
     if proposed:
         return "КП сформировано"
     fields = TripFields.model_validate(travel.fields)
-    if not travel.confirmed or missing_search(fields) or fields.restrictions:
+    if missing_search(fields) or fields.restrictions or (not travel.confirmed and travel.questions):
         return "Требуется уточнение"
+    if not travel.confirmed:
+        return "На проверке"
     return "Туры подобраны" if travel.searched_at else "Готова к подбору"
 
 
 def list_records(session: Session, user: User) -> tuple[list[dict], list[dict], list[dict]]:
     items = session.execute(
         select(Conversation, TravelRequest).outerjoin(TravelRequest, TravelRequest.conversation_id == Conversation.id)
-        .where(Conversation.owner_id == user.id).order_by(Conversation.created_on.desc(), Conversation.created_at.desc().nulls_last(), Conversation.id))
+        .where(Conversation.owner_id == user.id)
+        .order_by(func.coalesce(TravelRequest.updated_at, Conversation.created_at).desc().nulls_last(),
+                  Conversation.created_on.desc(), Conversation.id))
     proposals = session.execute(
         select(Proposal, Conversation).select_from(Proposal).options(defer(Proposal.pdf))
         .join(TravelRequest, Proposal.request_id == TravelRequest.id)
         .join(Conversation, TravelRequest.conversation_id == Conversation.id)
-        .where(Conversation.owner_id == user.id).order_by(Proposal.created_on.desc(), Proposal.id)).all()
+        .where(Conversation.owner_id == user.id).order_by(Proposal.created_on.desc(), Proposal.created_at.desc().nulls_last(), Proposal.id)).all()
     proposed = {(item.request_id, item.request_revision) for item, _ in proposals}
     conversations, requests = [], []
     for conversation, travel in items:
         fields = travel.fields if travel else {}
-        status = request_status(travel, (travel.id, travel.revision) in proposed or (travel.id, None) in proposed) if travel else "Требуется анализ"
+        status = request_status(travel, (travel.id, travel.revision) in proposed or (travel.id, None) in proposed) if travel else "Новый диалог"
         date = record_date(conversation.created_on, (travel.updated_at if travel else None) or conversation.created_at)
         common = dict(owner=user.name, client=conversation.client,
                       destination=fields.get("destination"), source=conversation.source, date=date, status=status)
-        conversations.append(dict(**common, id=conversation.id, message=conversation.messages[-1]["text"],
+        conversations.append(dict(**common, id=conversation.id, message=read_messages(conversation, user.name)[-1]["text"],
                                   request_id=travel.id if travel else None))
         if travel:
             children = fields.get("children")
@@ -136,21 +140,9 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
     @router.post("/conversations", status_code=201)
     def import_conversation(payload: ConversationImport, user: User = Depends(current_user), session: Session = Depends(db)):
         try:
-            client, messages = parse_import(payload)
+            key = save_import(session, user, payload)
         except ValueError as error:
             raise HTTPException(422, str(error)) from error
-        digest = fingerprint([user.id, client, messages])
-        candidates = session.scalars(select(Conversation).where(Conversation.owner_id == user.id, Conversation.client == client))
-        for candidate in candidates:
-            if candidate.messages == messages:
-                return {"id": candidate.id}
-        key = str(uuid4())
-        statement = insert_ignoring_conflicts(session, Conversation).values(
-            id=key, owner_id=user.id, client=client, source=payload.channel or payload.source, messages=messages,
-            created_on=current_date(), created_at=stamp(), import_key=digest,
-        ).on_conflict_do_nothing(index_elements=["import_key"])
-        if session.execute(statement).rowcount != 1:
-            key = session.scalar(select(Conversation.id).where(Conversation.import_key == digest))
         session.commit()
         return {"id": key}
 
@@ -158,7 +150,7 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
     def get_conversation(key: str, user: User = Depends(current_user), session: Session = Depends(db)):
         item = find_conversation(session, user, key)
         trip = session.scalar(select(TravelRequest).where(TravelRequest.conversation_id == item.id))
-        return {"messages": item.messages, "request_id": trip.id if trip else None,
+        return {"messages": read_messages(item, user.name), "request_id": trip.id if trip else None,
                 "editable": not (trip and trip.closed_at), "confirmed": bool(trip and trip.confirmed)}
 
     @router.post("/conversations/{key}/analyze")
@@ -177,7 +169,8 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
             raise HTTPException(409, "Заявка уже сохранена. Измените параметры в карточке.")
         revision = existing.revision if existing else None
         record_id = existing.id if existing else str(uuid4())
-        text = json.dumps(item.messages, ensure_ascii=False)
+        text = json.dumps({"client": item.client, "manager": user.name,
+                           "messages": read_messages(item, user.name)}, ensure_ascii=False)
         session.rollback()
         started = perf_counter()
         try:
@@ -188,7 +181,8 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
         replay = debit(session, user, "ai", record_id, op_id, digest, duration)
         if replay:
             return {"id": replay, "provider": session.get(TravelRequest, replay).provider}
-        values = dict(fields=result.model_dump(mode="json", exclude={"missing_fields", "questions"}),
+        fields = result.model_dump(mode="json", exclude={"missing_fields", "questions"})
+        values = dict(fields=fields, ai_fields=fields,
                       missing_fields=result.missing_fields, questions=result.questions, provider=ai.name,
                       updated_at=stamp())
         if revision is None:
@@ -224,12 +218,13 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
         item, _ = find_request(session, user, key)
         if user.plan == "Basic":
             raise HTTPException(403, "Подбор туров доступен начиная с тарифа Pro.")
-        tours = catalog.search(search_prerequisites(item))
+        fields = search_prerequisites(item)
+        tours = catalog.search(fields)
         if tours and not item.searched_at:
             now = stamp()
             update_revision(session, key, item.revision, searched_at=now, updated_at=now)
             session.commit()
-        return {"tours": tours}
+        return {"tours": tours, "empty_reason": None if tours else catalog.empty_reason(fields)}
 
     @router.post("/requests/{key}/close")
     def close_request(key: str, user: User = Depends(current_user), session: Session = Depends(db)):
@@ -276,7 +271,7 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
         if replay:
             return {"id": replay}
         update_revision(session, key, payload.revision, updated_at=stamp())
-        session.add(Proposal(id=key_pdf, request_id=key, request_revision=payload.revision, created_on=day, tour_ids=payload.tour_ids,
+        session.add(Proposal(id=key_pdf, request_id=key, request_revision=payload.revision, created_at=stamp(), created_on=day, tour_ids=payload.tour_ids,
                              title=title, comment=payload.comment, price=min(tour["price"] for tour in tours), pdf=pdf))
         session.commit()
         elapsed = max(0, stamp() - created_at) if created_at is not None else None

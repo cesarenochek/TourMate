@@ -18,6 +18,7 @@ export function ImportDialog({ close }: { close: () => void }) {
   const [filename, setFilename] = useState("")
   const [error, setError] = useState("")
   const [channel, setChannel] = useState("")
+  const fileVersion = useRef(0)
   const operation = useMutation({
     mutationFn: () => api<{ id: string }>("/conversations", json("POST", {
       client, source, content, channel: channel || null,
@@ -28,12 +29,13 @@ export function ImportDialog({ close }: { close: () => void }) {
       navigate(`/conversations?open=${id}`)
     },
   })
-  const canSubmit = Boolean(content.trim()) && (source === "Telegram" || Boolean(client.trim())) && !operation.isPending
+  const canSubmit = !error && Boolean(content.trim()) && (source === "Telegram" || Boolean(client.trim())) && !operation.isPending
   const requestError = operation.error instanceof ApiError && operation.error.status === 422 && source === "Telegram"
     ? "Загрузите файл экспорта одного чата из Telegram Desktop."
     : operation.error?.message
 
   function select(next: Source) {
+    fileVersion.current++
     setSource(next)
     setContent("")
     setFilename("")
@@ -46,6 +48,7 @@ export function ImportDialog({ close }: { close: () => void }) {
     setFilename("")
     setError("")
     operation.reset()
+    const reading = ++fileVersion.current
     if (!file) return
     const name = file.name.toLowerCase()
     const next = name.endsWith(".json") ? "Telegram" : "TXT"
@@ -54,16 +57,25 @@ export function ImportDialog({ close }: { close: () => void }) {
       return
     }
     try {
-      setContent(new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()))
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer())
+      if (reading !== fileVersion.current) return
+      if (!text.trim()) {
+        setError("В файле нет сообщений. Выберите другой файл.")
+        return
+      }
+      setContent(text)
       setSource(next)
       setFilename(file.name)
     } catch {
+      if (reading !== fileVersion.current) return
       setError("Сохраните файл в кодировке UTF-8.")
     }
   }
 
-  return <Details title="Новый диалог" subtitle="Добавьте переписку, чтобы TourMate заполнил карточку заявки."
-    close={close} busy={operation.isPending}>
+  return <Details title="Новый диалог" subtitle="После импорта проверьте сообщения и запустите AI-анализ."
+    close={() => {
+      if (!content.trim() || window.confirm("Закрыть окно и отменить импорт этой переписки?")) close()
+    }} busy={operation.isPending}>
     <form className="import-form" onSubmit={(event) => {
       event.preventDefault()
       if (canSubmit) operation.mutate()
@@ -80,9 +92,11 @@ export function ImportDialog({ close }: { close: () => void }) {
         </select></label>
         {source === "Текст" ? <label className="field">Текст переписки<textarea required rows={6} maxLength={60_000} value={content}
           onChange={(event) => setContent(event.target.value)} placeholder="Вставьте сообщения клиента и менеджера" /></label>
-          : <label className="field file-field"><span>Файл переписки</span><input type="file" accept=".txt,.json"
+          : <><label className="field file-field"><span>Файл переписки</span><input type="file" accept=".txt,.json"
             onChange={(event) => { void read(event.target.files?.[0]) }} />
-            <small>{filename || "Текстовый файл или экспорт чата Telegram Desktop"}</small></label>}
+            <small>{filename || "TXT или JSON из Telegram Desktop, до 60 КБ"}</small></label>
+            {filename && <label className="field">Содержимое файла<textarea rows={6} maxLength={60_000}
+              value={content} onChange={(event) => setContent(event.target.value)} /></label>}</>}
       </fieldset>
       {operation.isPending && <Working>Сохраняем диалог…</Working>}
       {(error || requestError) && <p className="form-error" role="alert">{error || requestError}</p>}
@@ -91,8 +105,8 @@ export function ImportDialog({ close }: { close: () => void }) {
   </Details>
 }
 
-function ConversationPanel({ conversation, provider, back }: {
-  conversation: Conversation; provider: Workspace["ai_provider"]; back: () => void
+function ConversationPanel({ conversation, provider, proposal, back }: {
+  conversation: Conversation; proposal?: string; provider: Workspace["ai_provider"]; back: () => void
 }) {
   const key = String(conversation.id)
   const cache = useQueryClient()
@@ -119,6 +133,8 @@ function ConversationPanel({ conversation, provider, back }: {
   const messages = detail.data?.messages ?? [{ text: conversation.message, author: conversation.client, date: null }]
   const canAnalyze = Boolean(detail.data?.editable && !detail.data.confirmed)
   const related = detail.data?.request_id
+  const resume = ["Туры подобраны", "Готова к подбору"].includes(conversation.status)
+  const showPdf = conversation.status === "КП сформировано" && proposal
 
   return <section className="inbox-thread" aria-label="Переписка">
     <div className="thread-heading">
@@ -130,7 +146,9 @@ function ConversationPanel({ conversation, provider, back }: {
     {detail.isPending ? <Loading label="Загружаем переписку" /> : detail.isError
       ? <ErrorState retry={() => void detail.refetch()} message="Не удалось загрузить переписку." />
       : <div className="chat-log">
-        {messages.map((message, index) => <article className="message-bubble" key={index}>
+        {messages.map((message, index) => <article
+          className={message.author === conversation.owner || message.author?.toLowerCase() === "менеджер"
+            ? "message-bubble outgoing" : "message-bubble"} key={index}>
           <div className="message-meta"><strong>{message.author ?? "Переписка"}</strong>
             {message.date && <time dateTime={message.date}>{message.date.replace("T", " ").slice(0, 16)}</time>}</div>
           <p>{message.text}</p>
@@ -143,7 +161,9 @@ function ConversationPanel({ conversation, provider, back }: {
       {provider === "unavailable" && canAnalyze && <p className="form-hint">Для анализа подключите OpenAI в настройках запуска. <Link className="text-link" to="/settings">Настройки</Link></p>}
       <div className="form-actions">
         {canAnalyze && related && <Button variant="ghost" disabled={operation.isPending || provider === "unavailable"} onClick={() => operation.mutate()}>Обновить черновик</Button>}
-        {related ? <Button asChild><Link to={`/requests/${related}`}>Открыть заявку <ArrowRight size={16} /></Link></Button>
+        {related && (resume || showPdf) && <Link className="text-link" to={"/requests/" + related}>К заявке</Link>}
+        {related ? <Button asChild><Link to={showPdf ? "/proposals?open=" + proposal : "/requests/" + related + (resume ? "?step=tours" : "")}>
+          {showPdf ? "Открыть предложение" : resume ? "Продолжить подбор" : "Открыть заявку"} <ArrowRight size={16} /></Link></Button>
           : canAnalyze && <Button disabled={operation.isPending || provider === "unavailable"} onClick={() => operation.mutate()}><Sparkles size={16} />
             Проанализировать переписку</Button>}
       </div>
@@ -154,12 +174,14 @@ function ConversationPanel({ conversation, provider, back }: {
 export function Conversations({ data }: { data: Workspace }) {
   const [params, setParams] = useSearchParams()
   const [query, setQuery] = useState("")
-  const [status, setStatus] = useState("")
+  const filter = params.get("status")
+  const status = filter === "new" ? "Новый диалог" : filter ?? ""
+  const listParams = status ? { status } : undefined
   const [importing, setImporting] = useState(false)
   const explicit = params.get("open")
   const visible = data.conversations.filter((item) => (!status || item.status === status)
     && `${item.client} ${item.message} ${item.source}`.toLowerCase().includes(query.trim().toLowerCase()))
-  const active = explicit ? data.conversations.find((item) => String(item.id) === explicit) : visible[0]
+  const active = explicit ? visible.find((item) => item.id === explicit) : visible[0]
 
   return <>
     <PageTitle title="Диалоги" summary="Импортируйте переписку и создавайте заявки из обращений."
@@ -168,13 +190,13 @@ export function Conversations({ data }: { data: Workspace }) {
       <section className="inbox-list" aria-label="Список диалогов">
         <div className="inbox-controls">
           <label className="control search-control"><Search size={16} /><input type="search" aria-label="Поиск по диалогам"
-            placeholder="Найти диалог" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-          <select className="control" aria-label="Статус диалога" value={status} onChange={(event) => setStatus(event.target.value)}>
+            placeholder="Найти диалог" value={query} onChange={(event) => { setQuery(event.target.value); setParams(listParams, { replace: true }) }} /></label>
+          <select className="control" aria-label="Статус диалога" value={status} onChange={(event) => setParams(event.target.value ? { status: event.target.value } : {}, { replace: true })}>
             <option value="">Все статусы</option>{statuses.map((value) => <option key={value}>{value}</option>)}
           </select>
         </div>
         {visible.length ? <div className="inbox-items">
-          {visible.map((item, index) => <Link className="inbox-item" key={item.id} to={`?open=${item.id}`} replace
+          {visible.map((item, index) => <Link className="inbox-item" key={item.id} to={{ search: new URLSearchParams({ ...listParams, open: item.id }).toString() }} replace
             aria-current={active?.id === item.id ? "true" : undefined}>
             <Avatar name={item.client} tone={index} />
             <span className="inbox-item-copy">
@@ -186,9 +208,10 @@ export function Conversations({ data }: { data: Workspace }) {
         </div> : <Blank title={query || status ? "Диалоги не найдены" : "Диалогов пока нет"}>{query || status ? "Измените запрос или сбросьте фильтр." : "Добавьте первую переписку."}</Blank>}
       </section>
       {active ? <ConversationPanel key={active.id} conversation={active} provider={data.ai_provider}
-        back={() => setParams({}, { replace: true })} />
+        proposal={data.proposals.find((item) => item.request_id === active.request_id)?.id}
+        back={() => setParams(listParams, { replace: true })} />
         : <div className="inbox-placeholder"><Blank title="Выберите диалог">Здесь будет показана история переписки.</Blank></div>}
     </div>
-    {importing && <ImportDialog close={() => setImporting(false)} />}
+    {importing && <ImportDialog close={() => { setImporting(false); setQuery("") }} />}
   </>
 }

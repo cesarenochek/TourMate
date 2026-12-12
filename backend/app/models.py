@@ -60,6 +60,7 @@ class TravelRequest(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), unique=True)
     fields: Mapped[dict] = mapped_column(JSON)
+    ai_fields: Mapped[dict | None] = mapped_column(JSON)
     missing_fields: Mapped[list] = mapped_column(JSON)
     questions: Mapped[list] = mapped_column(JSON)
     provider: Mapped[str] = mapped_column(String(16))
@@ -76,6 +77,7 @@ class Proposal(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     request_id: Mapped[str] = mapped_column(ForeignKey("travel_requests.id"), index=True)
     created_on: Mapped[date]
+    created_at: Mapped[int | None] = mapped_column(BigInteger)
     request_revision: Mapped[int | None]
     tour_ids: Mapped[list] = mapped_column(JSON)
     title: Mapped[str] = mapped_column(String(200))

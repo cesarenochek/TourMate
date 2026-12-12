@@ -3,10 +3,10 @@ import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
 import {
-  Building2, ClipboardList, CreditCard, FileText, LayoutDashboard, LogOut, Menu, MessageSquare,
+  Building2, Info, ClipboardList, CreditCard, FileText, LayoutDashboard, LogOut, Menu, MessageSquare,
   PanelLeftClose, PanelLeftOpen, Settings as SettingsIcon, X,
 } from "lucide-react"
-import { Avatar, Brand, ErrorState, Loading } from "@/components/common"
+import { Avatar, Brand, Details, ErrorState, Loading } from "@/components/common"
 import { Button } from "@/components/ui/button"
 import { Dashboard } from "@/pages/dashboard"
 import { Login } from "@/pages/login"
@@ -17,7 +17,8 @@ import { Proposals } from "@/pages/proposals"
 import { Tours } from "@/pages/tours"
 import { api, ApiError, clearPrivateQueries, previewSession, type Profile, type Workspace } from "@/lib/api"
 import { today } from "@/lib/format"
-import "@fontsource-variable/manrope"
+import "@fontsource-variable/onest"
+import "@fontsource-variable/golos-text"
 import "./index.css"
 import "./workspace.css"
 
@@ -43,6 +44,7 @@ function readCollapsed() {
 function WorkspaceShell({ profile }: { profile: Profile }) {
   const { pathname } = useLocation()
   const queryClient = useQueryClient()
+  const [about, setAbout] = useState(false)
   const [menu, setMenu] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const data = useQuery({ queryKey: ["workspace", profile.id], queryFn: () => api<Workspace>("/workspace") })
@@ -121,8 +123,22 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
             onClick={() => setMenu(!menu)}><Menu size={21} /></Button>
           <span className="topbar-title">{title}</span>
         </div>
-        <span className="header-date">{today()}</span>
+        <div className="topbar-right">
+          <span className="header-date">{today()}</span>
+          <button type="button" className="demo-info" aria-haspopup="dialog" onClick={() => setAbout(true)}>
+            <Info size={16} /><span>Демонстрационная версия</span>
+          </button>
+        </div>
       </header>
+      {about && <Details title="Демонстрационная версия" close={() => setAbout(false)}>
+        <div className="demo-description">
+          <Brand />
+          <p>Вы в самостоятельном интерфейсе TourMate. Здесь можно разобрать переписку с помощью AI, проверить заявку и собрать PDF из предложений тестового каталога.</p>
+          <h3>Как это будет работать в вашей CRM</h3>
+          <p>Планируем подключить мессенджеры, почту и туристические агрегаторы. TourMate сможет получать обращения из этих каналов и передавать параметры поездки в CRM агентства. Менеджер сможет работать в привычной системе без ручного копирования данных.</p>
+          <Button onClick={() => setAbout(false)}>Вернуться к работе</Button>
+        </div>
+      </Details>}
       <main className="main-content">
         {data.isPending ? <Loading /> : data.isError ? <ErrorState retry={() => void data.refetch()} /> :
           <Routes>

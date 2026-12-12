@@ -1,5 +1,14 @@
 import json
 from datetime import datetime
+from hashlib import sha256
+from time import time
+from uuid import uuid4
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .models import Conversation, User
+from .usage import current_date, insert_ignoring_conflicts
 
 from .travel_schema import ConversationImport
 
@@ -23,9 +32,51 @@ def message_date(value: object) -> str | None:
     return None
 
 
-def parse_import(payload: ConversationImport) -> tuple[str, list[dict]]:
+def split_transcript(content: str, client: str, manager: str) -> list[dict]:
+    """Recognize labelled TXT lines. Keep free text, timestamps and continuations intact."""
+    speakers = {client.casefold(), manager.casefold(), "менеджер", "клиент",
+                " ".join(reversed(client.casefold().split()))}
+    messages = []
+    for line in content.lstrip("\ufeff").splitlines():
+        author, separator, body = line.partition(":")
+        if separator and body.strip() and author.strip().casefold() in speakers:
+            messages.append({"text": body.strip(), "author": author.strip(), "date": None})
+        elif messages:
+            messages[-1]["text"] += "\n" + line
+        elif line.strip():
+            return [{"text": content, "author": None, "date": None}]
+    return messages or [{"text": content, "author": None, "date": None}]
+
+
+def read_messages(item: Conversation, manager: str) -> list[dict]:
+    # Earlier versions stored entire TXT transcripts as a single anonymous message.
+    messages = item.messages
+    if len(messages) == 1 and not messages[0].get("author") and not messages[0].get("date"):
+        return split_transcript(messages[0]["text"].strip(), item.client, manager)
+    return messages
+
+
+def save_import(session: Session, user: User, payload: ConversationImport) -> str:
+    client, messages = parse_import(payload, user.name)
+    digest = sha256(json.dumps([user.id, client, messages], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    candidates = session.scalars(select(Conversation).where(
+        Conversation.owner_id == user.id, Conversation.client == client))
+    for candidate in candidates:
+        if read_messages(candidate, user.name) == messages:
+            return candidate.id
+    key = str(uuid4())
+    statement = insert_ignoring_conflicts(session, Conversation).values(
+        id=key, owner_id=user.id, client=client, source=payload.channel or payload.source, messages=messages,
+        created_on=current_date(), created_at=int(time() * 1000), import_key=digest,
+    ).on_conflict_do_nothing(index_elements=["import_key"])
+    if session.execute(statement).rowcount == 1:
+        return key
+    return session.scalars(select(Conversation.id).where(Conversation.import_key == digest)).one()
+
+
+def parse_import(payload: ConversationImport, manager: str) -> tuple[str, list[dict]]:
     if payload.source != "Telegram":
-        return payload.client or "Клиент", [{"text": payload.content, "author": None, "date": None}]
+        return payload.client, split_transcript(payload.content, payload.client, manager)
 
     try:
         document = json.loads(payload.content.lstrip("\ufeff"))

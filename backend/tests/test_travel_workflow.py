@@ -132,7 +132,10 @@ def test_openai_responses_contract_and_failure_does_not_spend(database_url, fail
         assert not body["store"]
         assert body["text"]["format"]["strict"]
         assert body["text"]["format"]["schema"]["additionalProperties"] is False
-        assert SAMPLE in body["input"][0]["content"]
+        context = json.loads(body["input"][0]["content"])
+        assert context["manager"] == "Юлий Колчанов"
+        assert context["client"] == context["messages"][0]["author"] == "Яровая Даниела"
+        assert context["messages"][0]["text"] == SAMPLE.split(": ", 1)[1]
         if fails:
             return httpx.Response(429)
         result = MockAIProvider().analyze(SAMPLE).model_dump_json()
@@ -223,6 +226,12 @@ def test_catalog_requires_confirmed_conditions_and_reports_no_matches(client):
     assert response.status_code == 200, response.text
     assert [offer["id"] for offer in response.json()["tours"]] == [301, 305]
     request = client.get(f"/api/requests/{key}").json()
+    fields["budget_max"] = 150000
+    assert client.put(f"/api/requests/{key}", json={"fields": fields, "revision": request["revision"]}).is_success
+    result = client.post(search).json()
+    assert not result["tours"] and "186 000 ₽" in result["empty_reason"]
+    request = client.get(f"/api/requests/{key}").json()
+    fields["budget_max"] = 220000
     fields["departure_city"] = "Казань"
     assert client.put(f"/api/requests/{key}", json={"fields": fields, "revision": request["revision"]}).status_code == 200
     assert client.post(search).json()["tours"] == []
@@ -238,7 +247,8 @@ def test_openai_context_and_provider_errors(database_url, filename, mode):
     text = (MATERIALS / filename).read_text().strip()
     def provide(request):
         body = json.loads(request.content)
-        assert text in json.loads(body["input"][0]["content"])[0]["text"]
+        messages = json.loads(body["input"][0]["content"])["messages"]
+        assert "\n".join(f"{row['author']}: {row['text']}" for row in messages) == text
         assert body["instructions"] == SYSTEM_PROMPT
         assert "бюджеты других людей" in SYSTEM_PROMPT
         if mode == "timeout":
@@ -259,7 +269,7 @@ def test_openai_context_and_provider_errors(database_url, filename, mode):
     provider = OpenAIProvider("test-key", "gpt-4.1-mini", transport=httpx.MockTransport(provide))
     with TestClient(create_app(Settings(database_url=database_url), provider=provider)) as client:
         login(client)
-        dialog = import_text(client, "Асташов Владислав" if mode == "incomplete" else "Сильнова Надежда", text)
+        dialog = import_text(client, text.partition(":")[0], text)
         result = client.post(f"/api/conversations/{dialog}/analyze")
         if mode in {"timeout", "invalid"}:
             assert result.status_code == 502
@@ -287,3 +297,39 @@ def test_saved_dialog_is_available_after_application_restart(database_url):
         assert second.get(f"/api/requests/{trip}").json()["client"] == "Яровая Даниела"
         assert second.post(f"/api/conversations/{dialog}/analyze", headers=retry).json()["id"] == trip
         assert second.get("/api/workspace").json()["quota"]["ai_used"] == 1
+
+
+def test_upgrade_preserves_legacy_import_edited_request_pdf_and_usage(client, database_url):
+    from app.models import Conversation
+    from app.seed import seed_demo
+
+    login(client)
+    engine = make_engine(database_url)
+    dialog = import_text(client)
+    with Session(engine) as session:
+        legacy = session.get(Conversation, dialog)
+        legacy.messages = [{"text": SAMPLE, "author": None, "date": None}]
+        legacy.import_key = None
+        session.commit()
+    key = run_analysis(client, dialog)
+    endpoint = f"/api/requests/{key}"
+    detail = client.get(endpoint).json()
+    fields = {**detail["fields"], "budget_max": 215000}
+    assert client.put(endpoint, json={"revision": detail["revision"], "fields": fields}).is_success
+    saved = client.get(endpoint).json()
+    assert saved["ai_fields"]["budget_max"] == 220000
+    assert saved["fields"]["budget_max"] == 215000
+    proposal = client.post(endpoint + "/proposals", json={"revision": saved["revision"], "tour_ids": [301]})
+    document = f"/api/proposals/{proposal.json()['id']}/pdf"
+    pdf = client.get(document).content
+    before = client.get("/api/workspace").json()
+    with Session(engine) as session:
+        seed_demo(session)
+        seed_demo(session)
+        assert session.get(Conversation, dialog).messages[0]["text"] == SAMPLE
+    assert import_text(client) == dialog
+    assert client.get(endpoint).json() == saved
+    assert client.get(document).content == pdf
+    assert client.get("/api/workspace").json() == before
+    assert before["quota"]["pdf_used"] == before["quota"]["ai_used"] == 1
+    engine.dispose()

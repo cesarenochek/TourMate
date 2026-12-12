@@ -6,6 +6,7 @@ from jinja2 import Environment, PackageLoader, select_autoescape
 
 from .travel_schema import TripFields
 
+BRAND_MARK = b64encode(Path(__file__).with_name("tourmate-mark.webp").read_bytes()).decode("ascii")
 TOUR_PHOTOS = Path(__file__).with_name("tour_photos")
 
 TEMPLATE = Environment(
@@ -41,7 +42,8 @@ def render_proposal(*, title, client, agency, manager, fields: TripFields, tours
     if budgets:
         if len(budgets) == 1:
             budgets[0] = ("от " if fields.budget_min is not None else "до ") + budgets[0]
-        trip.append(("Бюджет", " — ".join(budgets) + (f" {fields.currency}" if fields.currency else "")))
+        currency = "₽" if fields.currency == "RUB" else fields.currency
+        trip.append(("Бюджет", " — ".join(budgets) + (f" {currency}" if currency else "")))
     if fields.hotel_preferences:
         trip.append(("Отель", fields.hotel_preferences))
     offers = []
@@ -51,7 +53,7 @@ def render_proposal(*, title, client, agency, manager, fields: TripFields, tours
         dates = " — ".join(date_label(date.fromisoformat(tour[key])) for key in ("date_from", "date_to"))
         offers.append({**tour, "image": image, "dates": dates})
     content = TEMPLATE.render(
-        title=title, client=client, agency=agency, manager=manager, trip=trip,
+        brand=BRAND_MARK, title=title, client=client, agency=agency, manager=manager, trip=trip,
         tours=offers, comment=comment, created_on=date_label(created_on), money=money,
     )
     return HTML(string=content).write_pdf()

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react"
+import { useEffect, useState, type FormEvent } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, ClipboardList, FileText, MapPin, MessageSquare, Plus, Search, Sparkles } from "lucide-react"
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom"
@@ -34,11 +34,11 @@ export function Requests({ data }: { data: Workspace }) {
   const [importing, setImporting] = useState(false)
   const open = params.get("open")
   const statuses: Record<string, string> = {
-    review: "review", "Черновик": "review", active: "active", "В работе": "active", complete: "complete", "Готово КП": "complete", closed: "closed",
+    check: "check", review: "review", "Черновик": "review", active: "active", "В работе": "active", complete: "complete", "Готово КП": "complete", closed: "closed",
   }
   const filter = statuses[params.get("status") ?? ""] ?? ""
   if (open) return <Navigate to={`/requests/${encodeURIComponent(open)}`} replace />
-  const visible = data.requests.filter((item) => (!filter || (filter === "review"
+  const visible = data.requests.filter((item) => (!filter || (filter === "check" ? item.status === "На проверке" : filter === "review"
     ? item.status === "Требуется уточнение" : filter === "active" ? !["Закрыто", "КП сформировано"].includes(item.status) : item.status === (filter === "closed" ? "Закрыто" : "КП сформировано")))
     && `${item.client} ${item.destination} ${item.owner}`.toLowerCase().includes(query.trim().toLowerCase()))
 
@@ -51,7 +51,7 @@ export function Requests({ data }: { data: Workspace }) {
           placeholder="Клиент или направление" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
         <select className="control" aria-label="Статус заявки" value={filter}
           onChange={(event) => setParams(event.target.value ? { status: event.target.value } : {}, { replace: true })}>
-          <option value="">Все статусы</option><option value="review">Требуется уточнение</option>
+          <option value="">Все статусы</option><option value="check">На проверке</option><option value="review">Требуется уточнение</option>
           <option value="active">В работе</option><option value="complete">КП сформировано</option><option value="closed">Закрыто</option>
         </select>
       </div>
@@ -74,14 +74,50 @@ function RequestBack() {
   return <Link className="text-link back-link" to="/requests"><ArrowLeft size={16} />К заявкам</Link>
 }
 
+function agesText(ages: TripFields["children"]) {
+  return ages?.length === 0 ? "нет" : ages?.map((age) => age ?? "?").join(", ") ?? ""
+}
+
+function readDraft<T>(key: string, revision: number): T | undefined {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? "null")
+    if (saved?.revision === revision) return saved.value
+  } catch {
+    // The form is usable in memory when session storage is disabled.
+  }
+}
+
+function storeDraft(key: string, revision: number, value: unknown) {
+  try {
+    if (value) sessionStorage.setItem(key, JSON.stringify({ revision, value }))
+    else sessionStorage.removeItem(key)
+  } catch {
+    // Server saves remain available when session storage is disabled.
+  }
+}
+
 function TripFieldsForm({ info, toursAvailable, saved, searching }: {
-  info: TripDetail; toursAvailable: boolean; saved: () => Promise<void>; searching: boolean
+  info: TripDetail; toursAvailable: boolean; saved: (findTours: boolean) => Promise<void>; searching: boolean
 }) {
-  const [fields, setFields] = useState(info.fields)
-  const [children, setChildren] = useState(info.fields.children?.length === 0 ? "нет" : info.fields.children?.map((age) => age ?? "?").join(", ") ?? "")
+  const storageKey = "tourmate-draft:fields:" + info.id
+  const [draft] = useState(() => readDraft<{ fields: TripFields; children: string }>(storageKey, info.revision))
+  const [fields, setFields] = useState(draft?.fields ?? info.fields)
+  const [children, setChildren] = useState(draft?.children ?? agesText(info.fields.children))
+  const dirty = JSON.stringify(fields) !== JSON.stringify(info.fields) || children !== agesText(info.fields.children)
+  useEffect(() => {
+    storeDraft(storageKey, info.revision, dirty && info.editable ? { fields, children } : null)
+  }, [storageKey, info.revision, info.editable, dirty, fields, children])
+
+  function fieldLabel(key: keyof TripFields, title: string) {
+    const original = info.ai_fields
+    if (!original) return title
+    const edited = key === "children" ? agesText(original.children) !== children
+      : JSON.stringify(fields[key]) !== JSON.stringify(original[key])
+    return <span className="field-caption">{title}{edited && <small>Вручную</small>}</span>
+  }
   const [error, setError] = useState("")
   const submit = useMutation({
-    mutationFn: (ages: TripFields["children"]) => {
+    mutationFn: ({ ages }: { ages: TripFields["children"]; findTours: boolean }) => {
       const updated = { ...fields, children: ages,
         alternative_destinations: fields.alternative_destinations?.map((value) => value.trim()).filter(Boolean) ?? null,
         restrictions: fields.restrictions?.map((value) => value.trim()).filter(Boolean) ?? null,
@@ -89,7 +125,10 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
       if (info.confirmed && JSON.stringify(updated) === JSON.stringify(info.fields)) return Promise.resolve()
       return api(`/requests/${info.id}`, json("PUT", { fields: updated, revision: info.revision }))
     },
-    onSuccess: saved,
+    onSuccess: async (_, { findTours }) => {
+      storeDraft(storageKey, info.revision, null)
+      await saved(findTours)
+    },
   })
   const locked = !info.editable || submit.isPending || searching
 
@@ -103,17 +142,21 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
       return
     }
     setError("")
-    submit.mutate(ages?.map((age) => age === "?" ? null : Number(age)) ?? null)
+    const action = (event.nativeEvent as SubmitEvent).submitter
+    submit.mutate({
+      ages: ages?.map((age) => age === "?" ? null : Number(age)) ?? null,
+      findTours: action?.getAttribute("value") === "search",
+    })
   }
 
   function textField(key: TextField) {
-    return <label className="field">{labels[key]}<input maxLength={160}
+    return <label className="field">{fieldLabel(key, labels[key])}<input maxLength={160}
       placeholder="Уточняется" value={fields[key] ?? ""} data-unknown={fields[key] === null}
       onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} /></label>
   }
 
   function numberField(key: NumericField) {
-    return <label className="field">{labels[key]}<input type="number" step={1} min={key.startsWith("budget") ? 0 : 1}
+    return <label className="field">{fieldLabel(key, labels[key])}<input type="number" step={1} min={key.startsWith("budget") ? 0 : 1}
       max={key === "adults" ? 99 : key === "duration" ? 365 : 1_000_000_000}
       placeholder="Уточняется" value={fields[key] ?? ""} data-unknown={fields[key] === null}
       onChange={(event) => setFields({ ...fields, [key]: event.target.value === "" ? null : Number(event.target.value) })} /></label>
@@ -121,13 +164,13 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
 
   return <div className="request-layout">
     <form className="surface trip-editor" onSubmit={save}>
-      <div className="trip-editor-title"><h2>Параметры поездки</h2><p>{info.editable ? "TourMate заполнил поля из переписки. Проверьте и поправьте данные." : "Карточка для просмотра."}</p></div>
+      <div className="trip-editor-title"><h2>Параметры поездки</h2><p>{info.editable ? "Проверьте данные из переписки. Исправленные поля отмечены «Вручную»." : "Карточка для просмотра."}</p></div>
       <fieldset className="trip-form" disabled={locked}>
         <section className="trip-section">
           <h3>Маршрут и даты</h3>
           <div className="form-grid">
             {textField("destination")}{textField("departure_city")}
-            {(["date_from", "date_to"] as const).map((key) => <label key={key} className="field">{labels[key]}
+            {(["date_from", "date_to"] as const).map((key) => <label key={key} className="field">{fieldLabel(key, labels[key])}
               <input type="date" value={fields[key] ?? ""} data-unknown={fields[key] === null}
                 onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} />
             </label>)}
@@ -136,41 +179,49 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
         <div className="trip-pair">
           <section className="trip-section"><h3>Туристы</h3>
             <div className="form-grid">{numberField("adults")}
-              <label className="field">Возраст детей<input value={children} data-unknown={children === ""} placeholder="Например, 7, ?"
+              <label className="field">{fieldLabel("children", "Возраст детей")}<input value={children} data-unknown={children === ""} placeholder="Например, 7, ?"
                 onChange={(event) => setChildren(event.target.value)} /></label></div>
           </section>
           <section className="trip-section"><h3>Бюджет</h3>
             <div className="form-grid">{numberField("budget_max")}
-              <label className="field">Валюта<select value={fields.currency ?? ""} data-unknown={fields.currency === null}
+              <label className="field">{fieldLabel("currency", "Валюта")}<select value={fields.currency ?? ""} data-unknown={fields.currency === null}
                 onChange={(event) => setFields({ ...fields, currency: event.target.value || null })}>
                 <option value="">Уточняется</option>{currencies.map((currency) => <option key={currency}>{currency}</option>)}</select></label></div>
           </section>
         </div>
         <section className="trip-section">
-          <h3>Предпочтения</h3>
-          <div className="form-grid">{textField("meal_type")}{numberField("duration")}</div>
-          <details className="advanced-fields" open={Boolean(info.fields.restrictions?.length)}>
-            <summary>Добавить детали <ChevronDown size={16} /></summary>
-            <div className="form-grid">
-              {numberField("budget_min")}{textField("vacation_type")}
-              <label className="field">Альтернативные направления<textarea rows={2} placeholder="По одному на строку"
-                value={fields.alternative_destinations?.join("\n") ?? ""} onChange={(event) =>
-                  setFields({ ...fields, alternative_destinations: event.target.value.split("\n") })} /></label>
-              <label className="field">Категория отеля<select value={fields.hotel_category ?? ""} onChange={(event) => {
+          <h3>Размещение и питание</h3>
+          <div className="form-grid stay-fields">{textField("meal_type")}{numberField("duration")}
+              <label className="field">{fieldLabel("hotel_category", "Категория отеля")}<select value={fields.hotel_category ?? ""} onChange={(event) => {
                 setFields({ ...fields, hotel_category: Number(event.target.value) || null })
               }}><option value="">Любая</option>{[1, 2, 3, 4, 5].map((stars) => <option key={stars} value={stars}>{stars}★</option>)}</select></label>
-              {(["required_features", "preferred_features"] as const).map((field) => <label className="field" key={field}>
-                {field === "required_features" ? "Обязательные условия" : "Желательные характеристики"}
-                <select multiple value={fields[field] ?? []} onChange={(event) => {
-                  setFields({ ...fields, [field]: Array.from(event.target.selectedOptions, (option) => option.value) })
-                }}>{["пляж рядом", "бассейн", "детский клуб", "детский бассейн", "пологий вход", "трансфер"]
-                  .map((feature) => <option key={feature}>{feature}</option>)}</select>
-              </label>)}
-              <label className="field">Условия для ручной проверки<textarea rows={2} placeholder="По одному на строку"
+          </div>
+          {(["required_features", "preferred_features"] as const).map((field) => <fieldset className="feature-set" key={field}>
+            <legend>{fieldLabel(field, field === "required_features" ? "Обязательные условия" : "Пожелания")}</legend>
+            {["пляж рядом", "бассейн", "детский клуб", "детский бассейн", "пологий вход", "трансфер"].map((feature) => {
+              const chosen = fields[field] ?? []
+              const other = field === "required_features" ? "preferred_features" : "required_features"
+              return <label key={feature}>
+                <input type="checkbox" checked={chosen.includes(feature)} onChange={(event) => {
+                  const next = event.target.checked ? [...chosen, feature] : chosen.filter((value) => value !== feature)
+                  setFields({ ...fields, [field]: next.length ? next : null,
+                    [other]: fields[other]?.filter((value) => value !== feature) ?? null })
+                }} />{feature}
+              </label>
+            })}
+          </fieldset>)}
+          <details className="advanced-fields" open={Boolean(info.fields.restrictions?.length)}>
+            <summary>Дополнительные параметры <ChevronDown size={16} /></summary>
+            <div className="form-grid">
+              {numberField("budget_min")}{textField("vacation_type")}
+              <label className="field">{fieldLabel("alternative_destinations", "Альтернативные направления")}<textarea rows={2} placeholder="По одному на строку"
+                value={fields.alternative_destinations?.join("\n") ?? ""} onChange={(event) =>
+                  setFields({ ...fields, alternative_destinations: event.target.value.split("\n") })} /></label>
+              <label className="field">{fieldLabel("restrictions", "Условия для ручной проверки")}<textarea rows={2} placeholder="По одному на строку"
                 value={fields.restrictions?.join("\n") ?? ""} onChange={(event) =>
                   setFields({ ...fields, restrictions: event.target.value.split("\n") })} /></label>
 
-              {(["hotel_preferences", "additional_preferences"] as const).map((key) => <label className="field" key={key}>{labels[key]}
+              {(["hotel_preferences", "additional_preferences"] as const).map((key) => <label className="field" key={key}>{fieldLabel(key, labels[key])}
                 <textarea rows={2} maxLength={1000} value={fields[key] ?? ""}
                   placeholder="Уточняется" onChange={(event) => setFields({ ...fields, [key]: event.target.value || null })} />
               </label>)}
@@ -181,10 +232,13 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
       {(error || submit.error) && <p className="form-error trip-error" role="alert">{error || submit.error?.message}</p>}
       {info.editable && <div className="trip-footer">
         {!toursAvailable && <span className="form-hint">Подбор туров доступен с тарифа Pro.</span>}
-        <Button type="submit" disabled={locked}>
-          {submit.isPending ? "Сохраняем заявку…" : toursAvailable ? "Подобрать туры" : "Сохранить заявку"}
-          {toursAvailable ? <ArrowRight size={16} /> : <Check size={16} />}
+        {dirty && <span className="form-hint">Есть несохранённые правки</span>}
+        <Button type="submit" value="save" variant={toursAvailable ? "outline" : "default"} disabled={locked}>
+          <Check size={16} />{submit.isPending ? "Сохраняем…" : "Сохранить заявку"}
         </Button>
+        {toursAvailable && <Button type="submit" value="search" disabled={locked}>
+          Подобрать туры <ArrowRight size={16} />
+        </Button>}
       </div>}
     </form>
     <aside className="request-aside">
@@ -193,8 +247,11 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
         <h2>Источник заявки</h2><p>Данные перенесены из диалога с клиентом.</p>
         <Link className="text-link" to={`/conversations?open=${info.conversation_id}`}>Открыть переписку <ArrowRight size={15} /></Link>
       </section>
+      {info.search_missing.length > 0 && <section className="surface panel request-questions">
+        <h2>Для подбора нужны</h2><ul>{info.search_missing.map((item) => <li key={item}>{item}</li>)}</ul>
+      </section>}
       {info.questions.length > 0 && <section className="surface panel request-questions">
-        <div className="question-title"><Sparkles size={17} /><h2>Что уточнить</h2></div>
+        <div className="question-title"><Sparkles size={17} /><h2>{info.confirmed ? "Вопросы из анализа" : "Что уточнить"}</h2></div>
         <ul>{info.questions.map((question) => <li key={question}>{question}</li>)}</ul>
       </section>}
     </aside>
@@ -208,37 +265,59 @@ const phases = [
 ] as const
 
 function ActiveRequest({ id, data, profile }: { id: string; data: Workspace; profile: Profile }) {
-  const cache = useQueryClient()
   const query = useQuery({ queryKey: ["trip", id], queryFn: () => api<TripDetail>(`/requests/${id}`) })
-  const [phase, setPhase] = useState<Phase>("details")
-  const [selected, setSelected] = useState<number[]>([])
-  const [comment, setComment] = useState("")
-  const [generated, setGenerated] = useState<GeneratedProposal>()
-  const search = useMutation({
-    mutationFn: () => api<{ tours: Tour[] }>(`/requests/${id}/tours`, { method: "POST" }),
-    onSuccess: ({ tours }) => {
-      const allowed = new Set(tours.map((tour) => tour.id))
-      setSelected((previous) => previous.filter((tour) => allowed.has(tour)))
-      void cache.invalidateQueries({ queryKey: ["workspace"] })
-      go("tours")
-    },
-  })
-  const closeRequest = useMutation({
-    mutationFn: () => api(`/requests/${id}/close`, { method: "POST" }),
-    onSuccess: async () => {
-      await query.refetch()
-      void cache.invalidateQueries({ queryKey: ["workspace"] })
-    },
-  })
   if (query.isPending) return <Loading label="Загружаем заявку" />
   if (query.isError) return <><PageTitle title="Заявка" back={<RequestBack />} /><ErrorState retry={() => void query.refetch()} /></>
-  const info = query.data
+  return <RequestSteps key={query.data.revision} info={query.data} profile={profile} data={data} />
+}
+
+type SelectionDraft = { selected: number[]; comment: string; generated?: GeneratedProposal }
+
+function RequestSteps({ info, data, profile }: { info: TripDetail; data: Workspace; profile: Profile }) {
+  const { id } = info
+  const cache = useQueryClient()
+  const [params, setParams] = useSearchParams()
+  const storageKey = "tourmate-draft:selection:" + id
+  const [draft] = useState(() => readDraft<SelectionDraft>(storageKey, info.revision))
+  const [selected, setSelected] = useState<number[]>(draft?.selected ?? [])
+  const [comment, setComment] = useState(draft?.comment ?? "")
+  const [generated, setGenerated] = useState<GeneratedProposal | undefined>(draft?.generated)
   const canChoose = info.editable && Boolean(data.tours.length)
+  const step = params.get("step")
+  const phase: Phase = !canChoose || !info.confirmed ? "details"
+    : step === "proposal" && (selected.length || comment) ? "proposal"
+    : step === "tours" || step === "proposal" ? "tours" : "details"
+  const search = useQuery({
+    queryKey: ["tours", id, info.revision],
+    queryFn: () => api<{ tours: Tour[]; empty_reason: string | null }>("/requests/" + id + "/tours", { method: "POST" }),
+    enabled: phase !== "details",
+    refetchOnWindowFocus: false,
+  })
+  useEffect(() => {
+    if (!search.data) return
+    const allowed = new Set(search.data.tours.map((tour) => tour.id))
+    setSelected((previous) => previous.filter((tour) => allowed.has(tour)))
+    void cache.invalidateQueries({ queryKey: ["workspace"] })
+  }, [search.data, cache])
+  useEffect(() => {
+    storeDraft(storageKey, info.revision, info.editable && (selected.length || comment || generated)
+      ? { selected, comment, generated } : null)
+  }, [storageKey, info.revision, info.editable, selected, comment, generated])
+
+  async function refresh() {
+    await Promise.all([cache.invalidateQueries({ queryKey: ["trip", id] }),
+      cache.invalidateQueries({ queryKey: ["workspace"] })])
+  }
+
+  const closeRequest = useMutation({
+    mutationFn: () => api(`/requests/${id}/close`, { method: "POST" }),
+    onSuccess: refresh,
+  })
   const current = phases.findIndex((step) => step.id === phase)
   const stageTitle = phase === "details" ? info.client : phase === "tours" ? "Подбор туров" : "Коммерческое предложение"
 
   function go(next: Phase) {
-    setPhase(next)
+    setParams(next === "details" ? {} : { step: next })
     window.scrollTo({ top: 0 })
   }
 
@@ -254,22 +333,24 @@ function ActiveRequest({ id, data, profile }: { id: string; data: Workspace; pro
             <Icon size={16} />{label}</span>}
       </div>)}
     </nav>}
-    {search.isPending && <Working>Подбираем подходящие варианты…</Working>}
-    {search.error && phase === "details" && <p className="form-error section-space" role="alert">{search.error.message}</p>}
-    {phase === "details" && <TripFieldsForm key={info.revision} info={info} toursAvailable={canChoose} searching={search.isPending} saved={async () => {
-      const updated = await query.refetch()
-      void cache.invalidateQueries({ queryKey: ["workspace"] })
-      if (updated.data?.confirmed && canChoose) search.mutate()
-    }} />}
+    {phase !== "details" && search.isPending && <Working>Подбираем подходящие варианты…</Working>}
+    {phase !== "details" && search.error && <div className="form-error section-space" role="alert">
+      {search.error.message} <Button variant="outline" onClick={() => go("details")}>Изменить параметры</Button>
+    </div>}
+    {phase === "details" && <TripFieldsForm info={info} toursAvailable={canChoose} searching={closeRequest.isPending}
+      saved={async (findTours) => {
+        await refresh()
+        if (findTours && canChoose) go("tours")
+      }} />}
     {phase === "details" && <div className="section-space toolbar">
-      {info.editable && <Button variant="ghost" disabled={closeRequest.isPending} onClick={() => closeRequest.mutate()}>Закрыть заявку</Button>}
+      {info.editable && <Button variant="ghost" disabled={closeRequest.isPending} onClick={() => { if (window.confirm("Закрыть заявку? После этого её можно будет только просматривать.")) closeRequest.mutate() }}>Закрыть заявку</Button>}
       {data.proposals.filter((proposal) => proposal.request_id === id).map((proposal) =>
         <Link key={proposal.id} className="text-link" to={`/proposals?open=${proposal.id}`}>КП от {shortDate(proposal.date)}</Link>)}
       {closeRequest.error && <p className="form-error" role="alert">{closeRequest.error.message}</p>}
     </div>}
-    {phase === "tours" && <TourSearch tours={search.data?.tours ?? []} fields={info.fields}
+    {phase === "tours" && search.isSuccess && <TourSearch tours={search.data.tours} emptyReason={search.data.empty_reason} fields={info.fields}
       selection={{ ids: selected, update: setSelected, proceed: () => go("proposal") }} />}
-    {phase === "proposal" && <ProposalEditor info={info} profile={profile} catalog={search.data?.tours ?? []}
+    {phase === "proposal" && search.isSuccess && <ProposalEditor info={info} profile={profile} catalog={search.data?.tours ?? []}
       selected={selected} update={setSelected} comment={comment} writeComment={setComment}
       generated={generated} remember={setGenerated} addTours={() => go("tours")} />}
   </>
