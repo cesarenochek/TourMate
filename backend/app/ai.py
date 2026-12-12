@@ -106,8 +106,20 @@ class OpenAIProvider:
             message = {
                 401: "OpenAI не принял ключ. Проверьте OPENAI_API_KEY.",
                 403: "Проект OpenAI не имеет доступа к запросу. Проверьте права ключа и модели.",
+                404: "OpenAI не нашёл модель или у проекта нет доступа к ней. Проверьте OPENAI_MODEL.",
                 429: "Достигнут лимит OpenAI. Проверьте биллинг и лимиты проекта.",
             }.get(status, "OpenAI отклонил запрос. Проверьте модель и повторите попытку.")
             raise AIUnavailable(message) from error
-        except (httpx.HTTPError, ValidationError, ValueError, TypeError, KeyError, AttributeError) as error:
-            raise AIUnavailable("Не удалось получить корректную карточку от OpenAI.") from error
+        except httpx.HTTPError as error:
+            logger.warning("openai_connection_error type=%s", type(error).__name__)
+            raise AIUnavailable("Ошибка связи с OpenAI. Проверьте доступ к api.openai.com из Docker.") from error
+        except ValidationError as error:
+            # Avoid logging model output, which can include the customer's messages.
+            issue = error.errors(include_input=False, include_context=False)[0]
+            field = next(iter(issue["loc"]), None)
+            field = field if field in Analysis.model_fields else "response"
+            logger.warning("openai_validation_error field=%s type=%s", field, issue["type"])
+            raise AIUnavailable("Ответ OpenAI не прошёл проверку параметров поездки. Повторите анализ.") from error
+        except (ValueError, TypeError, KeyError, AttributeError) as error:
+            logger.warning("openai_response_error type=%s", type(error).__name__)
+            raise AIUnavailable("Получен неожиданный формат ответа OpenAI. Повторите анализ.") from error

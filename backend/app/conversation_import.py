@@ -8,9 +8,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import Conversation, User
-from .usage import current_date, insert_ignoring_conflicts
-
 from .travel_schema import ConversationImport
+from .usage import current_date, insert_ignoring_conflicts
 
 
 def extract_text(value: object) -> str:
@@ -68,8 +67,8 @@ def save_import(session: Session, user: User, payload: ConversationImport) -> st
     statement = insert_ignoring_conflicts(session, Conversation).values(
         id=key, owner_id=user.id, client=client, source=payload.channel or payload.source, messages=messages,
         created_on=current_date(), created_at=int(time() * 1000), import_key=digest,
-    ).on_conflict_do_nothing(index_elements=["import_key"])
-    if session.execute(statement).rowcount == 1:
+    ).on_conflict_do_nothing(index_elements=["import_key"]).returning(Conversation.id)
+    if session.scalar(statement) is not None:
         return key
     return session.scalars(select(Conversation.id).where(Conversation.import_key == digest)).one()
 

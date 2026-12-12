@@ -54,6 +54,14 @@ def find_request(session: Session, user: User, key: str):
     return row
 
 
+def replay_analysis(session: Session, conversation_id: str, record_id: str) -> dict:
+    provider = session.scalar(select(TravelRequest.provider).where(
+        TravelRequest.id == record_id, TravelRequest.conversation_id == conversation_id))
+    if provider is None:
+        raise HTTPException(409, "Заявка прошлого анализа недоступна. Откройте диалог заново.")
+    return {"id": record_id, "provider": provider}
+
+
 def request_details(item: TravelRequest, conversation: Conversation) -> dict:
     fields = TripFields.model_validate(item.fields)
     return {"id": item.id, "client": conversation.client, "conversation_id": conversation.id,
@@ -160,7 +168,7 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
         op_id, digest = operation_id(user, "ai", retry_key), fingerprint(key)
         replay = saved_operation(session, op_id, digest)
         if replay:
-            return {"id": replay, "provider": session.get(TravelRequest, replay).provider}
+            return replay_analysis(session, key, replay)
         if ai.name == "unavailable":
             raise HTTPException(503, "Добавьте API-ключ OpenAI в настройках запуска, чтобы анализировать переписки.")
         check_quota(session, user, "ai")
@@ -180,7 +188,7 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
         duration = int((perf_counter() - started) * 1000)
         replay = debit(session, user, "ai", record_id, op_id, digest, duration)
         if replay:
-            return {"id": replay, "provider": session.get(TravelRequest, replay).provider}
+            return replay_analysis(session, key, replay)
         fields = result.model_dump(mode="json", exclude={"missing_fields", "questions"})
         values = dict(fields=fields, ai_fields=fields,
                       missing_fields=result.missing_fields, questions=result.questions, provider=ai.name,

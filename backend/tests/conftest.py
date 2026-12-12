@@ -1,10 +1,13 @@
+import os
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
+from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app.config import Settings
 from app.db import make_engine
@@ -14,8 +17,29 @@ from fake_ai import MockAIProvider
 
 
 @pytest.fixture
-def database_url(tmp_path):
-    url = f"sqlite:///{tmp_path / 'test.sqlite3'}"
+def empty_database(tmp_path):
+    postgres_url = os.getenv("TOURMATE_TEST_POSTGRES_URL")
+    if not postgres_url:
+        yield f"sqlite:///{tmp_path / 'test.sqlite3'}"
+        return
+
+    # Never run the test migrations or seed in the application's schema.
+    engine = make_engine(postgres_url)
+    schema = "tourmate_test_" + uuid4().hex
+    with engine.begin() as connection:
+        connection.execute(CreateSchema(schema))
+    try:
+        url = engine.url.update_query_dict({"options": f"-csearch_path={schema}"})
+        yield url.render_as_string(hide_password=False)
+    finally:
+        with engine.begin() as connection:
+            connection.execute(DropSchema(schema, cascade=True))
+        engine.dispose()
+
+
+@pytest.fixture
+def database_url(empty_database):
+    url = empty_database
     with pytest.MonkeyPatch.context() as environment:
         environment.setenv("DATABASE_URL", url)
         config = Config(str(Path(__file__).parents[1] / "alembic.ini"))

@@ -67,9 +67,14 @@ def debit(session: Session, user: User, kind: Kind, record_id: str,
     event = insert_ignoring_conflicts(session, UsageEvent).values(
         id=operation_id, user_id=user.id, month=month, kind=kind, record_id=record_id,
         fingerprint=fingerprint, duration_ms=duration_ms,
-    ).on_conflict_do_nothing(index_elements=["id"])
-    if session.execute(event).rowcount != 1:
-        return saved_operation(session, operation_id, fingerprint)
+    ).on_conflict_do_nothing(index_elements=["id"]).returning(UsageEvent.id)
+    # psycopg can report rowcount = -1 for both inserts and conflicts.
+    # RETURNING yields a row only for the transaction that owns the new event.
+    if session.scalar(event) is None:
+        replay = saved_operation(session, operation_id, fingerprint)
+        if replay is None:
+            raise HTTPException(409, "Не удалось проверить результат операции. Обновите страницу.")
+        return replay
     session.execute(insert_ignoring_conflicts(session, UsagePeriod).values(
         user_id=user.id, month=month, ai_used=0, pdf_used=0,
     ).on_conflict_do_nothing(index_elements=["user_id", "month"]))

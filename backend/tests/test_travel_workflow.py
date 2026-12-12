@@ -157,7 +157,8 @@ def test_openai_responses_contract_and_failure_does_not_spend(database_url, fail
             assert detail["provider"] == "openai"
 
 
-def test_concurrent_analysis_cannot_overspend(database_url):
+@pytest.fixture
+def concurrent_provider():
     barrier = Barrier(2, timeout=10)
 
     class ConcurrentProvider(MockAIProvider):
@@ -165,12 +166,46 @@ def test_concurrent_analysis_cannot_overspend(database_url):
             barrier.wait()
             return super().analyze(text)
 
+    return ConcurrentProvider()
+
+
+def test_concurrent_retry_returns_one_stored_analysis(database_url, concurrent_provider):
+    with TestClient(create_app(Settings(database_url=database_url), provider=concurrent_provider)) as client:
+        login(client)
+        dialog = import_text(client)
+        path = f"/api/conversations/{dialog}/analyze"
+        headers = {"Idempotency-Key": str(uuid4())}
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(lambda _: client.post(path, headers=headers), range(2)))
+        assert [response.status_code for response in responses] == [200, 200]
+        assert responses[0].json() == responses[1].json()
+        workspace = client.get("/api/workspace").json()
+        assert [row["id"] for row in workspace["requests"]] == [responses[0].json()["id"]]
+        assert workspace["quota"]["ai_used"] == 1
+
+
+def test_replay_with_missing_result_returns_conflict(client, database_url):
+    login(client)
+    dialog = import_text(client)
+    path = f"/api/conversations/{dialog}/analyze"
+    headers = {"Idempotency-Key": str(uuid4())}
+    assert client.post(path, headers=headers).is_success
+    engine = make_engine(database_url)
+    with Session(engine) as session:
+        session.scalars(select(UsageEvent)).one().record_id = str(uuid4())
+        session.commit()
+    engine.dispose()
+    assert client.post(path, headers=headers).status_code == 409
+    assert client.get("/api/workspace").json()["quota"]["ai_used"] == 1
+
+
+def test_concurrent_analysis_cannot_overspend(database_url, concurrent_provider):
     engine = make_engine(database_url)
     with Session(engine) as session:
         session.add(UsagePeriod(user_id=1, month=current_month(), ai_used=2199, pdf_used=0))
         session.commit()
     engine.dispose()
-    app = create_app(Settings(database_url=database_url), provider=ConcurrentProvider())
+    app = create_app(Settings(database_url=database_url), provider=concurrent_provider)
     with TestClient(app) as client:
         login(client)
         ids = [import_text(client), import_text(client, "Сильнова Надежда")]
@@ -241,7 +276,8 @@ def test_catalog_requires_confirmed_conditions_and_reports_no_matches(client):
 
 
 @pytest.mark.parametrize("filename, mode", [
-    ("changed.txt", "changed"), ("incomplete.txt", "incomplete"), ("full.txt", "timeout"), ("full.txt", "invalid")
+    ("changed.txt", "changed"), ("incomplete.txt", "incomplete"), ("full.txt", "timeout"),
+    ("full.txt", "invalid"), ("full.txt", "connection"), ("full.txt", "model"), ("full.txt", "malformed")
 ])
 def test_openai_context_and_provider_errors(database_url, filename, mode):
     text = (MATERIALS / filename).read_text().strip()
@@ -253,6 +289,12 @@ def test_openai_context_and_provider_errors(database_url, filename, mode):
         assert "бюджеты других людей" in SYSTEM_PROMPT
         if mode == "timeout":
             raise httpx.ReadTimeout("timeout", request=request)
+        if mode == "connection":
+            raise httpx.ConnectError("network", request=request)
+        if mode == "model":
+            return httpx.Response(404)
+        if mode == "malformed":
+            return httpx.Response(200, text="gateway error")
         if mode == "invalid":
             answer = "{}"
         else:
@@ -271,8 +313,11 @@ def test_openai_context_and_provider_errors(database_url, filename, mode):
         login(client)
         dialog = import_text(client, text.partition(":")[0], text)
         result = client.post(f"/api/conversations/{dialog}/analyze")
-        if mode in {"timeout", "invalid"}:
+        errors = {"timeout": "вовремя", "invalid": "проверку параметров", "connection": "Ошибка связи",
+                  "model": "OPENAI_MODEL", "malformed": "формат ответа"}
+        if mode in errors:
             assert result.status_code == 502
+            assert errors[mode] in result.json()["detail"]
             assert client.get("/api/workspace").json()["quota"]["ai_used"] == 0
         else:
             assert result.status_code == 200, result.text

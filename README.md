@@ -19,7 +19,7 @@ docker compose up --build -d --wait
 
 ## Стартовые данные и обновление
 
-При старте менеджер Юлий Колчанов получает три диалога с Даниелой, Надеждой и Владиславом. Начальная загрузка выполняется без запросов к OpenAI и расхода лимитов. Параметр `TOURMATE_SEED_CONVERSATIONS=false` в корневом `.env` отключает добавление примеров при следующем запуске. Аккаунтом управляет отдельный параметр `TOURMATE_DEMO_MODE`.
+При старте менеджер получает три диалога с полным, изменённым и неполным запросами. Начальная загрузка выполняется без запросов к OpenAI и расхода лимитов. Параметр `TOURMATE_SEED_CONVERSATIONS=false` в корневом `.env` отключает добавление примеров при следующем запуске. Аккаунтом управляет отдельный параметр `TOURMATE_DEMO_MODE`.
 
 Для обновления сохраните свои изменения, выполните `git pull --ff-only origin main` и `docker compose up --build -d --wait`. Миграции дополнят существующую PostgreSQL, а повторный запуск сохранит историю и месячные счётчики.
 
@@ -30,5 +30,5 @@ docker compose up --build -d --wait
 ## Разработка и проверки
 
 - Frontend использует React, TypeScript и Vite. В `frontend` выполните `npm ci`, затем `npm run build` или `npm run dev`. Сервер разработки проксирует API на порт `8009`.
-- Backend использует Python 3.12. В `backend` установите `requirements-dev.txt` в виртуальное окружение и выполните `python -m pytest`. Для рендера PDF нужны Pango и шрифты DejaVu Sans. Локальный запуск без Compose использует SQLite по умолчанию. Выполните `alembic upgrade head`, `python -m app.seed` и `uvicorn app.main:app --port 8009`. При таком запуске передайте переменные OpenAI процессу через окружение.
+- Backend использует Python 3.12. В `backend` установите `requirements-dev.txt` в виртуальное окружение и выполните `python -m pytest`. По умолчанию тесты используют SQLite. Для проверки на PostgreSQL задайте в окружении тестового процесса `TOURMATE_TEST_POSTGRES_URL` с адресом тестовой базы в формате `postgresql+psycopg://…`. Каждому тесту нужна отдельная временная схема с правами на создание и удаление. Для рендера PDF нужны Pango и шрифты DejaVu Sans. Локальный запуск без Compose использует SQLite по умолчанию. Выполните `alembic upgrade head`, `python -m app.seed` и `uvicorn app.main:app --port 8009`. При таком запуске передайте переменные OpenAI процессу через окружение.
 - [Описание продукта](docs/PRODUCT.md) · [Архитектура](ARCHITECTURE.md) · [Правила проекта](AGENTS.md)
