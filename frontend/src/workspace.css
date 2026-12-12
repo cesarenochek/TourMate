@@ -41,7 +41,7 @@
 .directory-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space); padding: 14px 16px; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th, td { padding: 12px 16px; border-top: 1px solid var(--border); font-size: 13px; text-align: left; vertical-align: middle; }
-th { background: var(--subtle); color: var(--muted); font-size: 12px; font-weight: 650; }
+th { background: var(--subtle); color: var(--muted); font-size: 12px; font-weight: 400; }
 td { color: var(--ink); }
 .table-client { display: inline-flex; gap: 9px; align-items: center; font-weight: 550; max-width: 100%; }
 a.table-client:hover { color: var(--blue-text); }
@@ -108,9 +108,13 @@ a.table-client:hover { color: var(--blue-text); }
 .trip-editor-title p { margin-top: 4px; color: var(--muted); font-size: 13px; }
 .trip-form { display: grid; gap: 16px; min-width: 0; border: 0; padding: 16px 20px; }
 .trip-section h3 { margin-bottom: 9px; }
-.follow-actions, .follow-panel { display: grid; justify-items: start; gap: 10px; }
-.follow-actions { margin-top: 12px; }
-.follow-actions .button { max-width: 100%; white-space: normal; height: auto; }
+.follow-panel { display: grid; justify-items: start; gap: 10px; }
+.trip-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; justify-content: space-between; }
+.manual-checks { display: grid; gap: 7px; background: #fffcf6; border: 1px solid #efdfbb; border-radius: 12px; padding: 14px; font-size: 13px; overflow-wrap: anywhere; }
+.manual-checks ul { list-style: disc; margin-left: 18px; }
+.proposal-tools .manual-checks { margin: 12px 16px; }
+.manual-checks label { display: flex; gap: 8px; align-items: start; }
+.manual-checks input { margin-top: 3px; accent-color: var(--blue); }
 .follow-panel { padding: 14px; border-radius: 12px; background: var(--blue-tint); font-size: 13px; overflow-wrap: anywhere; }
 .follow-panel h3 { display: flex; align-items: center; gap: 8px; }
 .follow-marker { display: block; margin-bottom: 4px; color: var(--blue-text); }

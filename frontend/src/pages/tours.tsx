@@ -84,8 +84,8 @@ function TourComparison({ tours, close }: { tours: Tour[]; close: () => void }) 
   </Details>
 }
 
-export function TourSearch({ tours, fields, selection, emptyReason }: {
-  tours: Tour[]; fields?: TripFields; selection?: Selection; emptyReason?: string | null
+export function TourSearch({ tours, fields, selection, emptyReason, manualChecks = [] }: {
+  tours: Tour[]; fields?: TripFields; selection?: Selection; emptyReason?: string | null; manualChecks?: string[]
 }) {
   const [values, setValues] = useState(() => tripCriteria(fields))
   const [criteria, setCriteria] = useState(values)
@@ -125,6 +125,11 @@ export function TourSearch({ tours, fields, selection, emptyReason }: {
   </Blank></div>
 
   return <div className="tour-search">
+    {manualChecks.length > 0 && <section className="manual-checks">
+      <h3>Что проверить у туроператора</h3>
+      <p>Каталог отобрал туры по доступным параметрам. Эти условия он не проверяет.</p>
+      <ul>{manualChecks.map(item => <li key={item}>{item}</li>)}</ul>
+    </section>}
     {!selection && <form className="search-bar surface" onSubmit={search}>
       <label className="field search-destination">Направление<input value={values.destination} placeholder="Страна или курорт"
         onChange={(event) => setValues({ ...values, destination: event.target.value })} /></label>
@@ -154,7 +159,7 @@ export function TourSearch({ tours, fields, selection, emptyReason }: {
       </div>
     </div>
     {results.length ? <div className="tour-results">{results.map((tour) => <TourCard key={tour.id} tour={tour} fields={fields}
-      reasons={selection ? ["Подходит по заявке", ...(tour.matched_preferences ?? [])] : matchingReasons(tour, criteria, fields)} selection={selection} show={() => setDetail(tour)} />)}</div>
+      reasons={selection ? [manualChecks.length ? "Совпадает по фильтрам" : "Подходит по заявке", ...(tour.matched_preferences ?? [])] : matchingReasons(tour, criteria, fields)} selection={selection} show={() => setDetail(tour)} />)}</div>
       : <div className="surface"><Blank title="Подходящих туров не найдено">{selection && !tours.length ? <>{emptyReason} Вернитесь к параметрам, чтобы изменить условия.</>
         : <>Измените фильтры списка.<div><Button variant="outline" onClick={clear}>Сбросить фильтры</Button></div></>}</Blank></div>}
     {selection && selected.length > 0 && <div className="selection-bar" aria-live="polite">

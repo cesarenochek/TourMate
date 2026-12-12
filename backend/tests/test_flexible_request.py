@@ -92,9 +92,9 @@ def test_later_confirmation_and_exact_duration_win():
 def test_range_search_includes_alternatives_and_respects_both_bounds():
     fields = draft(destination="ОАЭ", alternative_destinations=["Мальдивы"], departure_city="Москва",
                    adults=2, children=[], date_from="2027-06-01", date_to="2027-07-30", duration=7, duration_max=8)
-    assert [t["id"] for t in catalog.search(fields)] == [302, 303]
-    assert [t["id"] for t in catalog.search(fields.model_copy(update={"duration_max": None}))] == [302]
-    assert [t["id"] for t in catalog.search(fields.model_copy(update={"duration": 8}))] == [303]
+    assert [t["id"] for t in catalog.search(fields)] == [302, 329, 303, 328]
+    assert [t["id"] for t in catalog.search(fields.model_copy(update={"duration_max": None}))] == [302, 329]
+    assert [t["id"] for t in catalog.search(fields.model_copy(update={"duration": 8}))] == [303, 328]
     assert not catalog.search(fields.model_copy(update={"budget_max": 190000}))
     with pytest.raises(ValidationError):
         draft(duration=8, duration_max=7)

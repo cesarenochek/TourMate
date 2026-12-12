@@ -115,6 +115,8 @@ def test_analysis_edit_pdf_download_and_personal_usage(client, database_url, mon
     login(client, "another@example.test")
     assert client.get(f"/api/conversations/{conversation}").status_code == 404
     assert client.get(f"/api/requests/{trip_id}").status_code == 404
+    assert client.delete(f"/api/requests/{trip_id}?revision=1&delete_conversation=true").status_code == 404
+    assert client.delete(f"/api/conversations/{conversation}").status_code == 404
     assert client.post(f"/api/requests/{trip_id}/messages", json={
         "revision": 1, "source": "Текст", "client": "Клиент", "content": "Уточнение"}).status_code == 404
     assert client.get(f"/api/proposals/{pdf_id}/pdf").status_code == 404

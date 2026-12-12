@@ -37,9 +37,10 @@
 body { margin: 0; min-width: 320px; font-size: 14px; }
 h1, h2, h3, p, dl, dd { margin: 0; }
 h1, h2, h3, .brand, .metric strong, .tour-action strong { font-family: var(--display); letter-spacing: -.035em; }
-h1 { font-size: clamp(24px, 2.45vw, 33px); font-weight: 700; line-height: 1.18; }
-h2 { font-size: 18px; font-weight: 700; line-height: 1.3; }
-h3 { font-size: 15px; font-weight: 650; }
+h1, h2, h3, h4, h5, h6 { font-weight: 400; letter-spacing: -.02em; }
+h1 { font-size: clamp(24px, 2.45vw, 33px); line-height: 1.18; }
+h2 { font-size: 18px; line-height: 1.3; }
+h3 { font-size: 15px; }
 button, select, summary { cursor: pointer; }
 button:disabled, select:disabled { cursor: default; }
 a { text-decoration: none; }
@@ -58,6 +59,8 @@ a { text-decoration: none; }
 .button:disabled { opacity: .53; }
 .button-primary { background: var(--blue); color: #fff; }
 .button-primary:hover:not(:disabled) { background: var(--blue-hover); }
+.button.remove-confirm { background: var(--danger); }
+.button.remove-confirm:hover:not(:disabled) { background: #92202d; }
 .button-outline { background: var(--surface); color: var(--ink); border-color: var(--border); }
 .button-outline:hover:not(:disabled) { background: var(--subtle); border-color: #b7c8e3; }
 .button-ghost { color: var(--muted); }
@@ -115,7 +118,7 @@ a { text-decoration: none; }
 }
 .topbar-start, .topbar-right { display: flex; align-items: center; min-width: 0; gap: 12px; }
 .topbar-right { flex: 0 0 auto; }
-.topbar-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 650; font-size: 14px; }
+.topbar-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; font-size: 14px; }
 .header-date { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .status { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 30px; white-space: nowrap; }
 .status { padding: 4px 8px; font-size: 11px; font-weight: 600; line-height: 1.4; }

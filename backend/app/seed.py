@@ -1,4 +1,5 @@
 import argparse
+from hashlib import sha256
 from pathlib import Path
 
 from pwdlib import PasswordHash
@@ -57,12 +58,18 @@ def seed_demo(session: Session, *, seed_conversations: bool = True, reset: bool 
         user.plan = "Pro"
     if reset and user.is_demo and user.agency_id == 1:
         reset_conversations(session, user)
+        user.demo_seed_digest = None
     if seed_conversations and user.is_demo and user.agency_id == 1:
-        session.flush()
-        for filename in ("incomplete.txt", "changed.txt", "full.txt"):
-            content = (MATERIALS / filename).read_text(encoding="utf-8")
-            client = TIME_PREFIX.sub("", content).partition(":")[0].strip()
-            save_import(session, user, ConversationImport(client=client, source="TXT", content=content))
+        samples = [(MATERIALS / name).read_text(encoding="utf-8")
+                   for name in ("incomplete.txt", "changed.txt", "full.txt")]
+        digest = sha256("\0".join(samples).encode()).hexdigest()
+        # A normal restart must not recreate examples removed by the manager.
+        if digest != user.demo_seed_digest:
+            session.flush()
+            for content in samples:
+                client = TIME_PREFIX.sub("", content).partition(":")[0].strip()
+                save_import(session, user, ConversationImport(client=client, source="TXT", content=content))
+            user.demo_seed_digest = digest
     session.commit()
 
 

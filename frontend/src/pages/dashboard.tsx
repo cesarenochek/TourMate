@@ -62,6 +62,6 @@ export function Dashboard({ data, profile }: { data: Workspace; profile: Profile
         </section>
       </aside>
     </div>
-    {importing && <ImportDialog close={() => setImporting(false)} />}
+    {importing && <ImportDialog data={data} close={() => setImporting(false)} />}
   </>
 }

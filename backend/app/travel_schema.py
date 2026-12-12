@@ -99,6 +99,7 @@ class ConfirmRequest(BaseModel):
 
 class ProposalCreate(BaseModel):
     tour_ids: list[int] = Field(min_length=1, max_length=6)
+    checked_restrictions: list[ShortText] = Field(default_factory=list, max_length=12)
     comment: str = Field(default="", max_length=1600)
     revision: int = Field(ge=1)
 

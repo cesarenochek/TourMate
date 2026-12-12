@@ -31,6 +31,7 @@ class User(Base):
     plan: Mapped[str] = mapped_column(String(16))
     password_hash: Mapped[str] = mapped_column(String(255))
     is_demo: Mapped[bool] = mapped_column(Boolean, default=False)
+    demo_seed_digest: Mapped[str | None] = mapped_column(String(64))
 
 
 class LoginSession(Base):
@@ -76,7 +77,9 @@ class Proposal(Base):
     __tablename__ = "proposals"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    request_id: Mapped[str] = mapped_column(ForeignKey("travel_requests.id"), index=True)
+    request_id: Mapped[str | None] = mapped_column(ForeignKey("travel_requests.id"), index=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", name="fk_proposals_owner"), index=True)
+    client: Mapped[str] = mapped_column(String(160))
     created_on: Mapped[date]
     created_at: Mapped[int | None] = mapped_column(BigInteger)
     request_revision: Mapped[int | None]

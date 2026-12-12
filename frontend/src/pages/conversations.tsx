@@ -4,15 +4,40 @@ import { ArrowLeft, ArrowRight, FileUp, MessageSquare, Plus, Search, Sparkles } 
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { Avatar, Blank, Details, ErrorState, Loading, PageTitle, StatusBadge, Working } from "@/components/common"
 import { Button } from "@/components/ui/button"
+import { RemoveRecord } from "@/components/remove-record"
 import { api, ApiError, json, statuses, type Conversation, type ConversationDetail, type TripDetail, type Workspace } from "@/lib/api"
 import { shortDate } from "@/lib/format"
 
 type Source = "Текст" | "TXT" | "Telegram"
 
-export function ImportDialog({ close, trip }: { close: () => void; trip?: TripDetail }) {
+type Target = Pick<TripDetail, "id" | "client" | "conversation_id" | "revision">
+
+export function analyzeFollowUp(target: Target, key: string) {
+  return api(`/conversations/${target.conversation_id}/analyze?follow_up_revision=${target.revision}`, {
+    method: "POST", headers: { "Idempotency-Key": key },
+  })
+}
+
+function hasPendingEdits(target: Target) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("tourmate-draft:fields:" + target.id) ?? "null")
+    return saved?.revision === target.revision
+  } catch { return false }
+}
+
+type ImportProps = { close: () => void } & (
+  { trip: Target; aiAvailable: boolean; data?: never } | { data: Workspace; trip?: never; aiAvailable?: never }
+)
+
+export function ImportDialog({ close, trip: fixed, data, aiAvailable }: ImportProps) {
   const cache = useQueryClient()
   const navigate = useNavigate()
-  const [client, setClient] = useState(trip?.client ?? "")
+  const [client, setClient] = useState("")
+  const [targetId, setTargetId] = useState("")
+  const targets = data?.requests.filter(row => row.editable) ?? []
+  const trip = fixed ?? targets.find(row => row.id === targetId)
+  const canAnalyze = aiAvailable ?? data?.ai_provider === "openai"
+  const draft = trip && hasPendingEdits(trip)
   const [source, setSource] = useState<Source>("Текст")
   const [content, setContent] = useState("")
   const [filename, setFilename] = useState("")
@@ -20,19 +45,38 @@ export function ImportDialog({ close, trip }: { close: () => void; trip?: TripDe
   const [channel, setChannel] = useState("")
   const fileVersion = useRef(0)
   const operation = useMutation({
-    mutationFn: () => api<{ id: string }>(trip ? `/requests/${trip.id}/messages` : "/conversations", json("POST", {
-      client, source, content, channel: channel || null, revision: trip?.revision,
-    })),
-    onSuccess: async ({ id }) => {
+    mutationFn: async (analyze: boolean) => {
+      if (!trip) {
+        const { id } = await api<{ id: string }>("/conversations", json("POST", {
+          client, source, content, channel: channel || null,
+        }))
+        return { id }
+      }
+      const { id, revision } = await api<{ id: string; revision: number }>(`/requests/${trip.id}/messages`,
+        json("POST", { client: trip.client, source, content, revision: trip.revision }))
+      if (analyze) {
+        try {
+          await analyzeFollowUp({ ...trip, revision }, crypto.randomUUID())
+        } catch (reason) {
+          return { id, revision, error: reason instanceof Error ? reason.message : "Не удалось выполнить анализ." }
+        }
+      }
+      return { id }
+    },
+    onSuccess: async (result) => {
+      const { id } = result
       await Promise.all([cache.invalidateQueries({ queryKey: ["workspace"] }),
         cache.invalidateQueries({ queryKey: ["dialog", trip?.conversation_id ?? id] }),
         ...(trip ? [cache.invalidateQueries({ queryKey: ["trip", trip.id] })] : [])])
       close()
-      if (trip) window.scrollTo({ top: 0 })
-      else navigate(`/conversations?open=${id}`)
+      if (trip) {
+        navigate(`/requests/${id}`, { state: result.error ? result : null })
+        window.scrollTo({ top: 0 })
+      } else navigate(`/conversations?open=${id}`)
     },
   })
-  const canSubmit = !error && Boolean(content.trim()) && (source === "Telegram" || Boolean(client.trim())) && !operation.isPending
+  const canSubmit = !error && !draft && Boolean(content.trim()) && (!targetId || !!trip)
+    && (source === "Telegram" || Boolean(trip || client.trim())) && !operation.isPending
   const requestError = !trip && operation.error instanceof ApiError && operation.error.status === 422 && source === "Telegram"
     ? "Загрузите файл экспорта одного чата из Telegram Desktop."
     : operation.error?.message
@@ -76,16 +120,22 @@ export function ImportDialog({ close, trip }: { close: () => void; trip?: TripDe
   }
 
   return <Details title={trip ? "Дополнить переписку" : "Новый диалог"} subtitle={trip
-    ? `${client} · Добавьте новые сообщения этого клиента. Параметры заявки останутся прежними до вашей проверки.`
+    ? `${trip.client} · Добавьте сообщения этого клиента. Заявка изменится только после вашей проверки.`
     : "После импорта проверьте сообщения и запустите AI-анализ."}
     close={() => {
       if (!content.trim() || window.confirm("Закрыть окно и отменить импорт этой переписки?")) close()
     }} busy={operation.isPending}>
     <form className="import-form" onSubmit={(event) => {
       event.preventDefault()
-      if (canSubmit) operation.mutate()
+      if (canSubmit) operation.mutate(false)
     }}>
       <fieldset className="form-stack" disabled={operation.isPending}>
+        {!fixed && targets.length > 0 && <label className="field">Куда добавить переписку
+          <select value={targetId} onChange={event => { setTargetId(event.target.value); operation.reset() }}>
+            <option value="">Создать новый диалог</option>
+            <optgroup label="К существующей заявке">{targets.map(row =>
+              <option key={row.id} value={row.id}>{row.client} · {row.destination || "Направление уточняется"} · {shortDate(row.date)} · №{row.id.slice(0, 6)}</option>)}</optgroup>
+          </select></label>}
         <div className="segmented" role="group" aria-label="Способ импорта">
           <button type="button" aria-pressed={source === "Текст"} onClick={() => select("Текст")}><MessageSquare size={16} />Вставить текст</button>
           <button type="button" aria-pressed={source !== "Текст"} onClick={() => select("TXT")}><FileUp size={16} />Загрузить файл</button>
@@ -103,9 +153,17 @@ export function ImportDialog({ close, trip }: { close: () => void; trip?: TripDe
             {filename && <label className="field">Содержимое файла<textarea rows={6} maxLength={60_000}
               value={content} onChange={(event) => setContent(event.target.value)} /></label>}</>}
       </fieldset>
-      {operation.isPending && <Working>Сохраняем диалог…</Working>}
+      {draft && <p className="form-error">Сначала <Link className="text-link" to={`/requests/${trip?.id}`} onClick={close}>сохраните изменения заявки</Link>.</p>}
+      {trip && !draft && <p className="form-hint">{canAnalyze
+        ? "При анализе история, новые сообщения и параметры заявки отправятся в OpenAI. Спишется одна обработка."
+        : "Подключите OpenAI для анализа или добавьте сообщения и обновите поля вручную."}</p>}
+      {operation.isPending && <Working>{operation.variables ? "Сохраняем сообщения и сравниваем с заявкой…" : "Сохраняем диалог…"}</Working>}
       {(error || requestError) && <p className="form-error" role="alert">{error || requestError}</p>}
-      <div className="form-actions"><Button type="submit" disabled={!canSubmit}>{trip ? "Добавить сообщения" : "Импортировать переписку"}</Button></div>
+      <div className="form-actions">
+        <Button type="submit" variant={trip && canAnalyze ? "outline" : "default"} disabled={!canSubmit}>{trip ? "Добавить сообщения" : "Импортировать переписку"}</Button>
+        {trip && canAnalyze && <Button disabled={!canSubmit} onClick={() => operation.mutate(true)}>
+          <Sparkles size={16} />Добавить и обработать</Button>}
+      </div>
     </form>
   </Details>
 }
@@ -114,6 +172,7 @@ function ConversationPanel({ conversation, provider, proposal, back }: {
   conversation: Conversation; proposal?: string; provider: Workspace["ai_provider"]; back: () => void
 }) {
   const key = String(conversation.id)
+  const [adding, setAdding] = useState(false)
   const cache = useQueryClient()
   const navigate = useNavigate()
   const retryKey = useRef<string | null>(null)
@@ -144,6 +203,8 @@ function ConversationPanel({ conversation, provider, proposal, back }: {
   }, [pendingStart])
   const canAnalyze = Boolean(detail.data?.editable && !detail.data.confirmed && pendingStart == null)
   const related = detail.data?.request_id
+  const target = related && detail.data?.editable && detail.data.revision != null
+    ? { id: related, client: conversation.client, conversation_id: key, revision: detail.data.revision } : null
   const resume = ["Туры подобраны", "Готова к подбору"].includes(conversation.status)
   const showPdf = conversation.status === "КП сформировано" && proposal
 
@@ -153,6 +214,8 @@ function ConversationPanel({ conversation, provider, proposal, back }: {
       <Avatar name={conversation.client} />
       <div className="row-copy"><h2>{conversation.client}</h2><span>{conversation.source} · {shortDate(conversation.date)}</span></div>
       <StatusBadge status={conversation.status} />
+      {detail.data && <RemoveRecord kind="dialog" conversationId={key} requestId={related ?? null}
+        revision={detail.data.revision} client={conversation.client} disabled={operation.isPending} />}
     </div>
     {detail.isPending ? <Loading label="Загружаем переписку" /> : detail.isError
       ? <ErrorState retry={() => void detail.refetch()} message="Не удалось загрузить переписку." />
@@ -173,14 +236,17 @@ function ConversationPanel({ conversation, provider, proposal, back }: {
       {provider === "openai" && canAnalyze && <p className="form-hint">При анализе текст переписки отправляется в OpenAI.</p>}
       {provider === "unavailable" && canAnalyze && <p className="form-hint">Для анализа подключите OpenAI в настройках запуска. <Link className="text-link" to="/settings">Настройки</Link></p>}
       <div className="form-actions">
+        {target && <Button variant="outline" disabled={operation.isPending} onClick={() => setAdding(true)}>
+          <Plus size={16} />Дополнить переписку</Button>}
         {canAnalyze && related && <Button variant="ghost" disabled={operation.isPending || provider === "unavailable"} onClick={() => operation.mutate()}>Обновить черновик</Button>}
         {related && (resume || showPdf) && <Link className="text-link" to={"/requests/" + related}>К заявке</Link>}
         {related ? <Button asChild><Link to={showPdf ? "/proposals?open=" + proposal : "/requests/" + related + (resume ? "?step=tours" : "")}>
-          {showPdf ? "Открыть предложение" : resume ? "Продолжить подбор" : "Открыть заявку"} <ArrowRight size={16} /></Link></Button>
+          {showPdf ? "Открыть предложение" : resume ? "Продолжить подбор" : pendingStart != null ? "Проверить изменения" : "Открыть заявку"} <ArrowRight size={16} /></Link></Button>
           : canAnalyze && <Button disabled={operation.isPending || provider === "unavailable"} onClick={() => operation.mutate()}><Sparkles size={16} />
             Проанализировать переписку</Button>}
       </div>
     </div>
+    {target && adding && <ImportDialog trip={target} aiAvailable={provider === "openai"} close={() => setAdding(false)} />}
   </section>
 }
 
@@ -225,6 +291,6 @@ export function Conversations({ data }: { data: Workspace }) {
         back={() => setParams(listParams, { replace: true })} />
         : <div className="inbox-placeholder"><Blank title="Выберите диалог">Здесь будет показана история переписки.</Blank></div>}
     </div>
-    {importing && <ImportDialog close={() => { setImporting(false); setQuery("") }} />}
+    {importing && <ImportDialog data={data} close={() => { setImporting(false); setQuery("") }} />}
   </>
 }

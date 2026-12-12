@@ -25,7 +25,7 @@ export type Conversation = {
 }
 export type TravelRequest = Conversation & {
   adults: number | null; children: number | null; budget: number | null; departure: string | null
-  duration: string | null; confirmed?: boolean; currency?: string | null; conversation_id: string
+  duration: string | null; confirmed?: boolean; currency?: string | null; conversation_id: string; revision: number
 }
 export type Tour = {
   id: number; country: string; resort: string; hotel: string; stars: number;
@@ -33,7 +33,7 @@ export type Tour = {
   date_from: string; date_to: string; capacity: number; photo: string; departure_city: string; matched_preferences?: string[]
 }
 export type Proposal = {
-  id: string; request_id: string; title: string; client: string; destination: string; date: string; price: number; owner: string; downloadable?: boolean
+  id: string; request_id: string | null; title: string; client: string; destination: string; date: string; price: number; owner: string; downloadable?: boolean
 }
 export type Quota = {
   plan: string; price: number; ai_limit: number | null; pdf_limit: number | null; ai_used: number; pdf_used: number
@@ -68,6 +68,7 @@ export type TripFields = {
 export type TripDetail = {
   id: string; client: string; conversation_id: string; fields: TripFields
   has_messages: boolean
+  manual_checks: string[]
   pending_update: { start: number; changes?: Partial<TripFields>; questions?: string[] } | null
   missing_fields: (keyof TripFields)[]; questions: string[]; provider: "mock" | "openai"
   ai_fields: TripFields | null
@@ -142,6 +143,7 @@ export function clearPrivateQueries(client: QueryClient) {
 }
 
 export type ConversationDetail = {
+  revision: number | null
   pending_start: number | null
   messages: { text: string; author: string | null; date: string | null; role?: "клиент" | "менеджер" }[]
   request_id: string | null

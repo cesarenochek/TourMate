@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date, timedelta
+from typing import get_args
 
 from .travel_schema import Feature, TripFields
 
@@ -49,6 +50,15 @@ bay = Hotel("Вьетнам", "Нячанг", "Lotus Bay", 5, "dune-marina.webp"
             ("пляж рядом", "бассейн", "детский клуб"), "Номера с видом на залив, рядом набережная и кафе.")
 reef = Hotel("Мальдивы", "Ари", "Reef Terrace", 5, "lagoon-house.webp",
              ("пляж рядом", "бассейн", "трансфер"), "Виллы на берегу, дайвинг-центр и трансфер на гидросамолёте.")
+olive = Hotel("Турция", "Аланья", "Olive Court", 5, "pine-bay.webp",
+              ("бассейн", "трансфер"), "Небольшой отель с открытым бассейном и шаттлом до пляжа.")
+pearl = Hotel("Египет", "Хургада", "Pearl Sands", 4, "coral-sand.webp",
+              ("пляж рядом", "бассейн", "трансфер"), "Отель на первой линии с понтоном и тихим внутренним двором.")
+harbour = Hotel("ОАЭ", "Дубай", "Harbour View", 4, "dune-marina.webp",
+                ("бассейн", "трансфер"), "Отель в районе марины с обзорной террасой и бассейном на крыше.")
+sunny = Hotel("Турция", "Сиде", "Sunny Grove", 5, "azure-dunes.webp",
+              ("пляж рядом", "бассейн", "детский бассейн", "пологий вход"),
+              "Семейные номера, отдельный детский бассейн и песчаный пляж у отеля.")
 
 # Отель, ID предложения, город, дата вылета, ночи, вместимость, цена за тур в рублях, питание.
 TOURS = (
@@ -77,11 +87,32 @@ TOURS = (
     bay.tour(323, "Екатеринбург", "2027-04-15", 12, 3, 272000, "Завтрак"),
     palm.tour(324, "Санкт-Петербург", "2027-10-25", 7, 4, 227000),
     pine.tour(325, "Москва", "2027-09-10", 10, 4, 254000),
+    olive.tour(326, "Москва", "2027-06-15", 7, 2, 149500),
+    pearl.tour(327, "Санкт-Петербург", "2027-06-16", 7, 2, 169000),
+    reef.tour(328, "Москва", "2027-06-14", 8, 2, 416000, "Полупансион"),
+    harbour.tour(329, "Москва", "2027-07-07", 7, 2, 205000, "Завтрак"),
+    sunny.tour(330, "Москва", "2027-06-15", 7, 4, 227000),
+    sunny.tour(331, "Москва", "2027-07-07", 7, 4, 214000),
 )
 
 
 def normalize(value: str) -> str:
     return value.strip().casefold().replace("ё", "е")
+
+
+def restriction_checks(fields: TripFields) -> tuple[set[str], list[str]]:
+    """Only exact matches are safe to automate. Keep qualifiers and negations for review."""
+    features = set(get_args(Feature))
+    required = set(fields.required_features or [])
+    manual = {}
+    structured = {normalize(value) for value in (fields.meal_type, fields.destination, fields.departure_city) if value}
+    for text in fields.restrictions or []:
+        key = normalize(text).rstrip(".")
+        if key in features:
+            required.add(key)
+        elif key not in structured:
+            manual.setdefault(key, text)
+    return required, list(manual.values())
 
 
 def missing_search(fields: TripFields) -> list[str]:
@@ -102,8 +133,8 @@ class CatalogTourProvider:
         if missing_search(fields):
             return []
         destinations = {normalize(place) for place in [fields.destination, *(fields.alternative_destinations or [])]}
-        required = {normalize(feature) for feature in fields.required_features or []}
-        preferred = {normalize(feature) for feature in fields.preferred_features or []}
+        required, _ = restriction_checks(fields)
+        preferred = set(fields.preferred_features or []) - required
         party = fields.adults + len(fields.children)
         results = []
         for tour in TOURS:

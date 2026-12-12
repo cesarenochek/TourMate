@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, ClipboardList, FileText, MapPin, MessageSquare, Plus, Search, Sparkles } from "lucide-react"
-import { Link, Navigate, useParams, useSearchParams } from "react-router-dom"
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom"
+import { RemoveRecord } from "@/components/remove-record"
 import { Avatar, Blank, ErrorState, Loading, PageTitle, StatusBadge, Working } from "@/components/common"
 import { Button } from "@/components/ui/button"
 import { api, json, type Profile, type Tour, type TravelRequest, type TripDetail, type TripFields, type Workspace } from "@/lib/api"
 import { formatNumber, rubles, shortDate } from "@/lib/format"
-import { ImportDialog } from "./conversations"
+import { analyzeFollowUp, ImportDialog } from "./conversations"
 import { ProposalEditor, type GeneratedProposal } from "./proposals"
 import { TourSearch } from "./tours"
 
@@ -69,7 +70,7 @@ export function Requests({ data }: { data: Workspace }) {
       </table> : <Blank title={query || filter ? "Заявки не найдены" : "Заявок пока нет"}>{query || filter
         ? "Измените запрос или сбросьте фильтр." : "Проанализируйте переписку, чтобы добавить первую карточку."}</Blank>}
     </section>
-    {importing && <ImportDialog close={() => setImporting(false)} />}
+    {importing && <ImportDialog data={data} close={() => setImporting(false)} />}
   </>
 }
 
@@ -115,6 +116,7 @@ function TripFieldsForm({ info, toursAvailable, saved, searching, aiAvailable }:
   const [children, setChildren] = useState(draft?.children ?? agesText(info.fields.children))
   const [adding, setAdding] = useState(false)
   const pending = info.pending_update
+  const { state } = useLocation()
   const changes = pending?.changes
   const keys = Object.keys(changes ?? {}) as (keyof TripFields)[]
   const questions = pending?.questions ?? (pending ? [] : info.questions)
@@ -122,9 +124,7 @@ function TripFieldsForm({ info, toursAvailable, saved, searching, aiAvailable }:
   const analyze = useMutation({
     mutationFn: () => {
       retryKey.current ??= crypto.randomUUID()
-      return api(`/conversations/${info.conversation_id}/analyze?follow_up_revision=${info.revision}`, {
-        method: "POST", headers: { "Idempotency-Key": retryKey.current },
-      })
+      return analyzeFollowUp(info, retryKey.current)
     },
     onSuccess: () => saved(false),
   })
@@ -205,12 +205,22 @@ function TripFieldsForm({ info, toursAvailable, saved, searching, aiAvailable }:
 
   return <div className="request-layout">
     <form className="surface trip-editor" onSubmit={save}>
-      <div className="trip-editor-title"><h2>Параметры поездки</h2><p>{info.editable ? "Проверьте данные из переписки. Исправленные поля отмечены «Вручную»." : "Карточка для просмотра."}</p></div>
+      <div className="trip-editor-title">
+        <div className="trip-heading">
+          <h2>Параметры поездки</h2>
+          {info.editable && <Button size="small" variant="outline" type="button" disabled={locked || dirty}
+            onClick={() => setAdding(true)}><Plus size={16} />Дополнить переписку</Button>}
+        </div>
+        <p>{!info.editable ? "Карточка для просмотра." : dirty ? "Сохраните правки перед добавлением новых сообщений."
+          : "Проверьте данные из переписки. Исправленные поля отмечены «Вручную»."}</p>
+      </div>
       <fieldset className="trip-form" disabled={locked}>
         {pending && <section className="follow-panel">
           <h3><Sparkles size={16} />{changes ? "Что изменилось" : "Новые сообщения"}</h3>
           {!changes ? <>
-            <p>{aiAvailable ? "Для сравнения в OpenAI отправятся новые сообщения и параметры заявки. Будет списана одна обработка. Можно внести правки вручную."
+            {state?.id === info.id && state.revision === info.revision && analyze.isIdle &&
+              <p className="form-error" role="alert">Сообщения сохранены. {state.error} Повторите сравнение ниже.</p>}
+            <p>{aiAvailable ? "Для сравнения в OpenAI отправятся история, новые сообщения и параметры заявки. Будет списана одна обработка. Можно внести правки вручную."
               : "Обновите заявку вручную. Для автоматического сравнения подключите OpenAI."}</p>
             {aiAvailable && <Button type="button" size="small" disabled={dirty} onClick={() => analyze.mutate()}>
               {analyze.isPending ? "Сравниваем…" : "Сравнить с заявкой"}</Button>}
@@ -285,7 +295,8 @@ function TripFieldsForm({ info, toursAvailable, saved, searching, aiAvailable }:
                   onChange={(event) => setFields({ ...fields, budget_note: event.target.value || null })} /></label>
               <label className="field">{fieldLabel("restrictions", "Условия для ручной проверки")}<textarea rows={2} placeholder="По одному на строку"
                 value={fields.restrictions?.join("\n") ?? ""} onChange={(event) =>
-                  setFields({ ...fields, restrictions: event.target.value.split("\n") })} /></label>
+                  setFields({ ...fields, restrictions: event.target.value.split("\n") })} />
+                <small>Подбор доступен. Перед выпуском КП проверьте условия, которых нет в каталоге.</small></label>
 
               {(["hotel_preferences", "additional_preferences"] as const).map((key) => <label className="field" key={key}>{fieldLabel(key, labels[key])}
                 <textarea rows={2} maxLength={1000} value={fields[key] ?? ""}
@@ -313,12 +324,7 @@ function TripFieldsForm({ info, toursAvailable, saved, searching, aiAvailable }:
         <h2>Переписка</h2>
         {info.has_messages ? <Link className="text-link" to={`/conversations?open=${info.conversation_id}`}>Открыть переписку <ArrowRight size={15} /></Link>
           : <p>История сообщений очищена.</p>}
-        {info.editable && <div className="follow-actions">
-          <Button size="small" variant="outline" type="button" disabled={locked || dirty}
-            onClick={() => setAdding(true)}><Plus size={16} />Дополнить переписку</Button>
-          {dirty && <span className="form-hint">Сначала сохраните правки.</span>}
-        </div>}
-        {adding && <ImportDialog trip={info} close={() => setAdding(false)} />}
+        {adding && <ImportDialog trip={info} aiAvailable={aiAvailable} close={() => setAdding(false)} />}
       </section>
       {info.search_missing.length > 0 && <section className="surface panel request-questions">
         <h2>Для подбора нужны</h2><ul>{info.search_missing.map((item) => <li key={item}>{item}</li>)}</ul>
@@ -379,6 +385,7 @@ function RequestSteps({ info, data, profile }: { info: TripDetail; data: Workspa
 
   async function refresh() {
     await Promise.all([cache.invalidateQueries({ queryKey: ["trip", id] }),
+      cache.invalidateQueries({ queryKey: ["dialog", info.conversation_id] }),
       cache.invalidateQueries({ queryKey: ["workspace"] })])
   }
 
@@ -417,12 +424,14 @@ function RequestSteps({ info, data, profile }: { info: TripDetail; data: Workspa
         if (findTours && canChoose) go("tours")
       }} />}
     {phase === "details" && <div className="section-space toolbar">
+      <RemoveRecord kind="request" client={info.client} conversationId={info.conversation_id} requestId={info.id}
+        hasMessages={info.has_messages} revision={info.revision} disabled={closeRequest.isPending} />
       {info.editable && !info.pending_update && <Button variant="ghost" disabled={closeRequest.isPending} onClick={() => { if (window.confirm("Закрыть заявку? После этого её можно будет только просматривать.")) closeRequest.mutate() }}>Закрыть заявку</Button>}
       {data.proposals.filter((proposal) => proposal.request_id === id).map((proposal) =>
         <Link key={proposal.id} className="text-link" to={`/proposals?open=${proposal.id}`}>КП от {shortDate(proposal.date)}</Link>)}
       {closeRequest.error && <p className="form-error" role="alert">{closeRequest.error.message}</p>}
     </div>}
-    {phase === "tours" && search.isSuccess && <TourSearch tours={search.data.tours} emptyReason={search.data.empty_reason} fields={info.fields}
+    {phase === "tours" && search.isSuccess && <TourSearch tours={search.data.tours} emptyReason={search.data.empty_reason} fields={info.fields} manualChecks={info.manual_checks}
       selection={{ ids: selected, update: setSelected, proceed: () => go("proposal") }} />}
     {phase === "proposal" && search.isSuccess && <ProposalEditor info={info} profile={profile} catalog={search.data?.tours ?? []}
       selected={selected} update={setSelected} comment={comment} writeComment={setComment}

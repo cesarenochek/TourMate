@@ -7,12 +7,12 @@ from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session, defer
 
 from .ai import AIProvider, AIUnavailable
 from .analysis_rules import reconcile_analysis
-from .catalog import catalog, missing_search
+from .catalog import catalog, missing_search, restriction_checks
 from .conversation_import import extend_transcript, read_messages, save_import
 from .models import Agency, Conversation, Proposal, TravelRequest, User
 from .pdf import render_proposal
@@ -40,16 +40,18 @@ def operation_id(user: User, kind: str, key: UUID | None) -> str:
     return str(uuid5(NAMESPACE_URL, f"tourmate/{user.id}/{kind}/{key}")) if key else str(uuid4())
 
 
-def find_conversation(session: Session, user: User, key: str):
-    item = session.scalar(select(Conversation).where(Conversation.id == key, Conversation.owner_id == user.id))
-    if item is None:
+def find_conversation(session: Session, user: User, key: str, *, lock: bool = False):
+    query = select(Conversation).where(Conversation.id == key, Conversation.owner_id == user.id)
+    item = session.scalar(query.with_for_update() if lock else query)
+    if item is None or not item.messages:
         raise HTTPException(404, "Диалог недоступен.")
     return item
 
 
-def find_request(session: Session, user: User, key: str):
-    row = session.execute(select(TravelRequest, Conversation).join(Conversation)
-                          .where(TravelRequest.id == key, Conversation.owner_id == user.id)).one_or_none()
+def find_request(session: Session, user: User, key: str, *, lock: bool = False):
+    query = select(TravelRequest, Conversation).join(Conversation).where(
+        TravelRequest.id == key, Conversation.owner_id == user.id)
+    row = session.execute(query.with_for_update() if lock else query).one_or_none()
     if row is None:
         raise HTTPException(404, "Заявка недоступна.")
     return row
@@ -67,7 +69,8 @@ def request_details(item: TravelRequest, conversation: Conversation) -> dict:
     fields = TripFields.model_validate(item.fields)
     return {"id": item.id, "client": conversation.client, "conversation_id": conversation.id,
             "fields": fields.model_dump(mode="json"), "ai_fields": item.ai_fields, "missing_fields": item.missing_fields,
-            "search_missing": missing_search(fields), "questions": item.questions,
+            "search_missing": missing_search(fields), "manual_checks": restriction_checks(fields)[1],
+            "questions": item.questions,
             "has_messages": bool(conversation.messages), "pending_update": item.pending_update,
             "provider": item.provider, "confirmed": item.confirmed, "revision": item.revision,
             "editable": not item.closed_at, "closed": bool(item.closed_at)}
@@ -80,7 +83,7 @@ def request_status(travel: TravelRequest, fields: TripFields, proposed: bool):
         return "На проверке"
     if proposed:
         return "КП сформировано"
-    if missing_search(fields) or fields.restrictions or (not travel.confirmed and travel.questions):
+    if missing_search(fields) or (not travel.confirmed and travel.questions):
         return "Требуется уточнение"
     if not travel.confirmed:
         return "На проверке"
@@ -93,12 +96,10 @@ def list_records(session: Session, user: User) -> tuple[list[dict], list[dict], 
         .where(Conversation.owner_id == user.id)
         .order_by(func.coalesce(TravelRequest.updated_at, Conversation.created_at).desc().nulls_last(),
                   Conversation.created_on.desc(), Conversation.id))
-    proposals = session.execute(
-        select(Proposal, Conversation).select_from(Proposal).options(defer(Proposal.pdf))
-        .join(TravelRequest, Proposal.request_id == TravelRequest.id)
-        .join(Conversation, TravelRequest.conversation_id == Conversation.id)
-        .where(Conversation.owner_id == user.id).order_by(Proposal.created_on.desc(), Proposal.created_at.desc().nulls_last(), Proposal.id)).all()
-    proposed = {(item.request_id, item.request_revision) for item, _ in proposals}
+    proposals = session.scalars(
+        select(Proposal).options(defer(Proposal.pdf)).where(Proposal.owner_id == user.id)
+        .order_by(Proposal.created_on.desc(), Proposal.created_at.desc().nulls_last(), Proposal.id)).all()
+    proposed = {(item.request_id, item.request_revision) for item in proposals}
     conversations, requests = [], []
     for conversation, travel in items:
         fields = TripFields.model_validate(travel.fields) if travel else None
@@ -117,12 +118,12 @@ def list_records(session: Session, user: User) -> tuple[list[dict], list[dict], 
                                  children=len(fields.children) if fields.children is not None else None,
                                  budget=fields.budget_max, currency=fields.currency,
                                  departure=fields.departure_city, duration=fields.duration_label,
-                                 confirmed=travel.confirmed))
+                                 confirmed=travel.confirmed, revision=travel.revision, editable=not travel.closed_at))
     return sorted(conversations, key=lambda row: row["date"], reverse=True), sorted(
         requests, key=lambda row: row["date"], reverse=True), [
-        dict(id=item.id, request_id=item.request_id, title=item.title, date=item.created_on.isoformat(), owner=user.name, client=conversation.client,
+        dict(id=item.id, request_id=item.request_id, title=item.title, date=item.created_on.isoformat(), owner=user.name, client=item.client,
              price=item.price, destination=item.title.removeprefix("Предложение · "), downloadable=True)
-        for item, conversation in proposals
+        for item in proposals
     ]
 
 
@@ -133,8 +134,6 @@ def search_prerequisites(item: TravelRequest):
     missing = missing_search(fields)
     if missing:
         raise HTTPException(422, "Уточните параметры поиска: " + ", ".join(missing) + ".")
-    if fields.restrictions:
-        raise HTTPException(422, "Проверьте ограничения в заявке. Для поиска укажите проверяемые условия каталога.")
     return fields
 
 
@@ -164,8 +163,44 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
         item = find_conversation(session, user, key)
         trip = session.scalar(select(TravelRequest).where(TravelRequest.conversation_id == item.id))
         return {"messages": read_messages(item, user.name), "request_id": trip.id if trip else None,
+                "revision": trip.revision if trip else None,
                 "pending_start": trip.pending_update["start"] if trip and trip.pending_update else None,
                 "editable": not (trip and trip.closed_at), "confirmed": bool(trip and trip.confirmed)}
+
+    @router.delete("/conversations/{key}", status_code=204)
+    def delete_conversation(key: str, revision: int | None = None,
+                            user: User = Depends(current_user), session: Session = Depends(db)):
+        item = find_conversation(session, user, key, lock=True)
+        trip = session.scalar(select(TravelRequest).where(TravelRequest.conversation_id == key).with_for_update())
+        if revision != (trip.revision if trip else None):
+            raise HTTPException(409, "Диалог изменился. Откройте его заново.")
+        if trip is None:
+            session.delete(item)
+        else:
+            # Keep only the parent and client label required for the retained request.
+            item.messages = []
+            item.import_key = None
+            if trip.pending_update:
+                trip.pending_update = None
+                trip.revision += 1
+        session.commit()
+        return Response(status_code=204)
+
+    @router.delete("/requests/{key}", status_code=204)
+    def delete_request(key: str, revision: int, delete_conversation: bool = False,
+                       user: User = Depends(current_user), session: Session = Depends(db)):
+        trip, item = find_request(session, user, key, lock=True)
+        if trip.revision != revision:
+            raise HTTPException(409, "Заявка изменилась. Откройте её заново.")
+        session.execute(update(Proposal).where(Proposal.request_id == key, Proposal.owner_id == user.id)
+                        .values(request_id=None))
+        removed = session.execute(delete(TravelRequest).where(TravelRequest.id == key, TravelRequest.revision == revision))
+        if removed.rowcount != 1:
+            raise HTTPException(409, "Заявка изменилась. Откройте её заново.")
+        if delete_conversation or not item.messages:
+            session.delete(item)
+        session.commit()
+        return Response(status_code=204)
 
     @router.post("/requests/{key}/messages")
     def append_messages(key: str, payload: FollowUp, user: User = Depends(current_user), session: Session = Depends(db)):
@@ -181,7 +216,7 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
                         pending_update={"start": start}, updated_at=stamp(), searched_at=None)
         item.messages = messages
         session.commit()
-        return {"id": key}
+        return {"id": key, "revision": payload.revision + 1}
 
     @router.post("/conversations/{key}/analyze")
     def analyze_conversation(key: str, retry_key: UUID | None = Header(default=None, alias="Idempotency-Key"),
@@ -210,6 +245,7 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
         messages = read_messages(item, user.name)
         context = {"client": client, "manager": user.name}
         if pending:
+            context["previous_messages"] = messages[:pending["start"]]
             messages = messages[pending["start"]:]
             context["current_fields"] = TripFields.model_validate(existing.fields).model_dump(mode="json")
         text = json.dumps({**context, "messages": messages}, ensure_ascii=False)
@@ -235,6 +271,7 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
                       missing_fields=result.missing_fields, questions=result.questions, provider=ai.name,
                       updated_at=stamp())
         if revision is None:
+            find_conversation(session, user, key, lock=True)
             if session.scalar(select(TravelRequest.id).where(TravelRequest.conversation_id == key)):
                 raise HTTPException(409, "Переписка уже проанализирована. Откройте заявку.")
             session.add(TravelRequest(id=record_id, conversation_id=key, confirmed=False, revision=1, **values))
@@ -280,7 +317,8 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
             now = stamp()
             update_revision(session, key, item.revision, searched_at=now, updated_at=now)
             session.commit()
-        return {"tours": tours, "empty_reason": None if tours else catalog.empty_reason(fields)}
+        return {"tours": tours, "manual_checks": restriction_checks(fields)[1],
+                "empty_reason": None if tours else catalog.empty_reason(fields)}
 
     @router.post("/requests/{key}/close")
     def close_request(key: str, user: User = Depends(current_user), session: Session = Depends(db)):
@@ -298,7 +336,8 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
                         retry_key: UUID | None = Header(default=None, alias="Idempotency-Key"),
                         user: User = Depends(current_user), session: Session = Depends(db)):
         item, conversation = find_request(session, user, key)
-        op_id, digest = operation_id(user, "pdf", retry_key), fingerprint([key, payload.model_dump()])
+        op_id, digest = operation_id(user, "pdf", retry_key), fingerprint([key, payload.model_dump(
+            exclude=set() if payload.checked_restrictions else {"checked_restrictions"})])
         replay = saved_operation(session, op_id, digest)
         if replay:
             return {"id": replay}
@@ -306,6 +345,10 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
         if item.revision != payload.revision:
             raise HTTPException(409, "Откройте актуальную версию заявки.")
         fields = search_prerequisites(item)
+        checks = restriction_checks(fields)[1]
+        if checks and set(payload.checked_restrictions) != set(checks):
+            raise HTTPException(422, "Перед выпуском КП подтвердите проверку условий для выбранных туров: "
+                                + ", ".join(checks) + ".")
         eligible = {tour["id"]: tour for tour in catalog.search(fields)}
         if not set(payload.tour_ids) <= eligible.keys():
             raise HTTPException(422, "Один из туров не соответствует сохранённым условиям заявки.")
@@ -329,7 +372,8 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
         if replay:
             return {"id": replay}
         update_revision(session, key, payload.revision, updated_at=stamp())
-        session.add(Proposal(id=key_pdf, request_id=key, request_revision=payload.revision, created_at=stamp(), created_on=day, tour_ids=payload.tour_ids,
+        session.add(Proposal(id=key_pdf, owner_id=user.id, client=client, request_id=key, request_revision=payload.revision,
+                             created_at=stamp(), created_on=day, tour_ids=payload.tour_ids,
                              title=title, comment=payload.comment, price=min(tour["price"] for tour in tours), pdf=pdf))
         session.commit()
         elapsed = max(0, stamp() - created_at) if created_at is not None else None
@@ -338,9 +382,7 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
 
     @router.get("/proposals/{key}/pdf")
     def get_pdf(key: str, user: User = Depends(current_user), session: Session = Depends(db)):
-        proposal = session.scalar(select(Proposal).join(TravelRequest, Proposal.request_id == TravelRequest.id)
-                                  .join(Conversation, TravelRequest.conversation_id == Conversation.id)
-                                  .where(Proposal.id == key, Conversation.owner_id == user.id))
+        proposal = session.scalar(select(Proposal).where(Proposal.id == key, Proposal.owner_id == user.id))
         if proposal is None:
             raise HTTPException(404, "Предложение недоступно.")
         return Response(proposal.pdf, media_type="application/pdf",

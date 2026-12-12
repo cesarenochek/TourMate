@@ -66,12 +66,16 @@ export function ProposalEditor({ info, profile, catalog, selected, update, comme
   const tours = selected.flatMap((id) => catalog.find((tour) => tour.id === id) ?? [])
   const signature = JSON.stringify([selected, comment.trim(), info.revision])
   const ready = generated?.signature === signature ? generated : undefined
+  const [checked, setChecked] = useState("")
+  const reviewKey = JSON.stringify([selected, info.revision])
+  const verified = !info.manual_checks.length || checked === reviewKey
   const attempt = useRef<{ signature: string; key: string } | null>(null)
   const create = useMutation({
     mutationFn: () => {
       if (attempt.current?.signature !== signature) attempt.current = { signature, key: crypto.randomUUID() }
       return api<{ id: string }>(`/requests/${info.id}/proposals`, {
-        ...json("POST", { tour_ids: selected, comment: comment.trim(), revision: info.revision }),
+        ...json("POST", { tour_ids: selected, comment: comment.trim(), revision: info.revision,
+          checked_restrictions: verified ? info.manual_checks : [] }),
         headers: { "Idempotency-Key": attempt.current.key },
       })
     },
@@ -105,6 +109,13 @@ export function ProposalEditor({ info, profile, catalog, selected, update, comme
           </div>
         </div>)}
       </div> : <Blank title="Подборка пуста">Добавьте один или несколько вариантов.</Blank>}
+      {!ready && info.manual_checks.length > 0 && <section className="manual-checks">
+        <h3>Проверка перед выпуском КП</h3>
+        <ul>{info.manual_checks.map(item => <li key={item}>{item}</li>)}</ul>
+        <label><input type="checkbox" checked={verified} disabled={busy || !tours.length}
+          onChange={event => setChecked(event.target.checked ? reviewKey : "")} />
+          Я проверил эти условия для всех выбранных туров</label>
+      </section>}
       <div className="editor-comment">
         <label className="field">Комментарий для клиента<textarea rows={4} maxLength={1600} value={comment} disabled={busy}
           onChange={(event) => writeComment(event.target.value)} placeholder="Подскажите, чем отличаются варианты или какой подойдёт лучше" /></label>
@@ -114,7 +125,7 @@ export function ProposalEditor({ info, profile, catalog, selected, update, comme
       {ready && <p className="success-note editor-feedback" role="status"><Check size={16} />Предложение сохранено.</p>}
       <div className="editor-actions">
         {ready && <Link className="text-link" to={`/proposals?open=${ready.id}`}>Открыть в истории</Link>}
-        <Button disabled={busy || !tours.length}
+        <Button disabled={busy || !tours.length || (!ready && !verified)}
           onClick={() => { if (ready) download.mutate(ready.id); else create.mutate() }}>
           {ready ? <Download size={17} /> : <FileText size={17} />}
           {create.isPending ? "Формируем…" : ready ? "Скачать PDF" : "Сформировать КП"}

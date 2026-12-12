@@ -46,6 +46,7 @@ def test_review_changes_protects_manual_fields_and_old_proposal(database_url):
             if "current_fields" not in context:
                 return super().analyze(text)
             assert context["current_fields"]["hotel_preferences"] == "Тихий номер"
+            assert context["previous_messages"] == messages
             assert len(context["messages"]) == 2
             self.attempts += 1
             if self.attempts == 1:
