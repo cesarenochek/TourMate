@@ -43,6 +43,11 @@ class MockAIProvider:
         if fields["budget_max"] is not None or fields["budget_min"] is not None:
             fields["currency"] = "RUB"
         dates = re.search(r"\bс\s+(\d{4}-\d{2}-\d{2})\s+по\s+(\d{4}-\d{2}-\d{2})\b", text, re.I)
+        if not dates:
+            june = re.search(r"с (\d+) по (\d+) июня (\d{4})", text)
+            if june:
+                start, end, year = june.groups()
+                fields.update(date_from=date(int(year), 6, int(start)), date_to=date(int(year), 6, int(end)))
         if dates:
             try:
                 first, last = map(date.fromisoformat, dates.groups())

@@ -115,6 +115,8 @@ def test_analysis_edit_pdf_download_and_personal_usage(client, database_url, mon
     login(client, "another@example.test")
     assert client.get(f"/api/conversations/{conversation}").status_code == 404
     assert client.get(f"/api/requests/{trip_id}").status_code == 404
+    assert client.post(f"/api/requests/{trip_id}/messages", json={
+        "revision": 1, "source": "Текст", "client": "Клиент", "content": "Уточнение"}).status_code == 404
     assert client.get(f"/api/proposals/{pdf_id}/pdf").status_code == 404
     assert client.get("/api/workspace").json()["tours"] == []
     own = run_analysis(client, import_text(client))
@@ -135,7 +137,7 @@ def test_openai_responses_contract_and_failure_does_not_spend(database_url, fail
         context = json.loads(body["input"][0]["content"])
         assert context["manager"] == "Юлий Колчанов"
         assert context["client"] == context["messages"][0]["author"] == "Яровая Даниела"
-        assert context["messages"][0]["text"] == SAMPLE.split(": ", 1)[1]
+        assert context["messages"][0]["text"] == SAMPLE.splitlines()[0].split(": ", 1)[1]
         if fails:
             return httpx.Response(429)
         result = MockAIProvider().analyze(SAMPLE).model_dump_json()
@@ -284,7 +286,7 @@ def test_openai_context_and_provider_errors(database_url, filename, mode):
     def provide(request):
         body = json.loads(request.content)
         messages = json.loads(body["input"][0]["content"])["messages"]
-        assert "\n".join(f"{row['author']}: {row['text']}" for row in messages) == text
+        assert "\n".join(f"[{row['date']}] {row['author']}: {row['text']}" for row in messages) == text
         assert body["instructions"] == SYSTEM_PROMPT
         assert "бюджеты других людей" in SYSTEM_PROMPT
         if mode == "timeout":
@@ -311,7 +313,7 @@ def test_openai_context_and_provider_errors(database_url, filename, mode):
     provider = OpenAIProvider("test-key", "gpt-4.1-mini", transport=httpx.MockTransport(provide))
     with TestClient(create_app(Settings(database_url=database_url), provider=provider)) as client:
         login(client)
-        dialog = import_text(client, text.partition(":")[0], text)
+        dialog = import_text(client, text.partition("] ")[2].partition(": ")[0], text)
         result = client.post(f"/api/conversations/{dialog}/analyze")
         errors = {"timeout": "вовремя", "invalid": "проверку параметров", "connection": "Ошибка связи",
                   "model": "OPENAI_MODEL", "malformed": "формат ответа"}

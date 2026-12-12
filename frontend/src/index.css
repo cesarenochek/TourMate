@@ -116,15 +116,6 @@ a { text-decoration: none; }
 .topbar-start, .topbar-right { display: flex; align-items: center; min-width: 0; gap: 12px; }
 .topbar-right { flex: 0 0 auto; }
 .topbar-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 650; font-size: 14px; }
-.demo-info {
-  display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px;
-  border-radius: 20px; font-size: 12px; font-weight: 600;
-  color: var(--blue-text); background: var(--blue-tint);
-}
-.demo-info:hover { background: #d7ebff; }
-.demo-description { display: grid; gap: 15px; line-height: 1.6; color: var(--muted); }
-.demo-description h3 { color: var(--ink); font-size: 17px; }
-.demo-description .button { justify-self: end; }
 .header-date { font-size: 13px; color: var(--muted); white-space: nowrap; }
 .status { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 30px; white-space: nowrap; }
 .status { padding: 4px 8px; font-size: 11px; font-weight: 600; line-height: 1.4; }
@@ -231,7 +222,6 @@ a { text-decoration: none; }
   .topbar { padding-inline: 12px; gap: 8px; }
   .topbar-start { gap: 6px; }
   .header-date { display: none; }
-  .demo-info { font-size: 11px; padding-inline: 8px; gap: 4px; }
   .main-content { padding: 20px 14px 36px; }
   .page-title { align-items: flex-start; flex-direction: column; margin-bottom: 18px; gap: 12px; }
   .page-actions { justify-content: flex-start; }

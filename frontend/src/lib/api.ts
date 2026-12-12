@@ -67,6 +67,8 @@ export type TripFields = {
 
 export type TripDetail = {
   id: string; client: string; conversation_id: string; fields: TripFields
+  has_messages: boolean
+  pending_update: { start: number; changes?: Partial<TripFields>; questions?: string[] } | null
   missing_fields: (keyof TripFields)[]; questions: string[]; provider: "mock" | "openai"
   ai_fields: TripFields | null
   confirmed: boolean; revision: number; editable: boolean; closed: boolean; search_missing: string[]
@@ -140,6 +142,7 @@ export function clearPrivateQueries(client: QueryClient) {
 }
 
 export type ConversationDetail = {
+  pending_start: number | null
   messages: { text: string; author: string | null; date: string | null; role?: "клиент" | "менеджер" }[]
   request_id: string | null
   editable: boolean

@@ -1,18 +1,18 @@
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, ArrowRight, FileUp, MessageSquare, Plus, Search, Sparkles } from "lucide-react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { Avatar, Blank, Details, ErrorState, Loading, PageTitle, StatusBadge, Working } from "@/components/common"
 import { Button } from "@/components/ui/button"
-import { api, ApiError, json, statuses, type Conversation, type ConversationDetail, type Workspace } from "@/lib/api"
+import { api, ApiError, json, statuses, type Conversation, type ConversationDetail, type TripDetail, type Workspace } from "@/lib/api"
 import { shortDate } from "@/lib/format"
 
 type Source = "Текст" | "TXT" | "Telegram"
 
-export function ImportDialog({ close }: { close: () => void }) {
+export function ImportDialog({ close, trip }: { close: () => void; trip?: TripDetail }) {
   const cache = useQueryClient()
   const navigate = useNavigate()
-  const [client, setClient] = useState("")
+  const [client, setClient] = useState(trip?.client ?? "")
   const [source, setSource] = useState<Source>("Текст")
   const [content, setContent] = useState("")
   const [filename, setFilename] = useState("")
@@ -20,17 +20,20 @@ export function ImportDialog({ close }: { close: () => void }) {
   const [channel, setChannel] = useState("")
   const fileVersion = useRef(0)
   const operation = useMutation({
-    mutationFn: () => api<{ id: string }>("/conversations", json("POST", {
-      client, source, content, channel: channel || null,
+    mutationFn: () => api<{ id: string }>(trip ? `/requests/${trip.id}/messages` : "/conversations", json("POST", {
+      client, source, content, channel: channel || null, revision: trip?.revision,
     })),
     onSuccess: async ({ id }) => {
-      await cache.invalidateQueries({ queryKey: ["workspace"] })
+      await Promise.all([cache.invalidateQueries({ queryKey: ["workspace"] }),
+        cache.invalidateQueries({ queryKey: ["dialog", trip?.conversation_id ?? id] }),
+        ...(trip ? [cache.invalidateQueries({ queryKey: ["trip", trip.id] })] : [])])
       close()
-      navigate(`/conversations?open=${id}`)
+      if (trip) window.scrollTo({ top: 0 })
+      else navigate(`/conversations?open=${id}`)
     },
   })
   const canSubmit = !error && Boolean(content.trim()) && (source === "Telegram" || Boolean(client.trim())) && !operation.isPending
-  const requestError = operation.error instanceof ApiError && operation.error.status === 422 && source === "Telegram"
+  const requestError = !trip && operation.error instanceof ApiError && operation.error.status === 422 && source === "Telegram"
     ? "Загрузите файл экспорта одного чата из Telegram Desktop."
     : operation.error?.message
 
@@ -72,7 +75,9 @@ export function ImportDialog({ close }: { close: () => void }) {
     }
   }
 
-  return <Details title="Новый диалог" subtitle="После импорта проверьте сообщения и запустите AI-анализ."
+  return <Details title={trip ? "Дополнить переписку" : "Новый диалог"} subtitle={trip
+    ? `${client} · Добавьте новые сообщения этого клиента. Параметры заявки останутся прежними до вашей проверки.`
+    : "После импорта проверьте сообщения и запустите AI-анализ."}
     close={() => {
       if (!content.trim() || window.confirm("Закрыть окно и отменить импорт этой переписки?")) close()
     }} busy={operation.isPending}>
@@ -85,11 +90,11 @@ export function ImportDialog({ close }: { close: () => void }) {
           <button type="button" aria-pressed={source === "Текст"} onClick={() => select("Текст")}><MessageSquare size={16} />Вставить текст</button>
           <button type="button" aria-pressed={source !== "Текст"} onClick={() => select("TXT")}><FileUp size={16} />Загрузить файл</button>
         </div>
-        <label className="field">Имя клиента<input value={client} maxLength={160} required={source !== "Telegram"} placeholder={source === "Telegram" ? "Из экспорта Telegram" : "Введите имя клиента"}
+        {!trip && <><label className="field">Имя клиента<input value={client} maxLength={160} required={source !== "Telegram"} placeholder={source === "Telegram" ? "Из экспорта Telegram" : "Введите имя клиента"}
           onChange={(event) => setClient(event.target.value)} /></label>
         <label className="field">Источник обращения<select value={channel} onChange={(event) => setChannel(event.target.value)}>
           <option value="">По формату переписки</option><option>Telegram</option><option>WhatsApp</option><option>Почта</option><option>Другое</option>
-        </select></label>
+        </select></label></>}
         {source === "Текст" ? <label className="field">Текст переписки<textarea required rows={6} maxLength={60_000} value={content}
           onChange={(event) => setContent(event.target.value)} placeholder="Вставьте сообщения клиента и менеджера" /></label>
           : <><label className="field file-field"><span>Файл переписки</span><input type="file" accept=".txt,.json"
@@ -100,7 +105,7 @@ export function ImportDialog({ close }: { close: () => void }) {
       </fieldset>
       {operation.isPending && <Working>Сохраняем диалог…</Working>}
       {(error || requestError) && <p className="form-error" role="alert">{error || requestError}</p>}
-      <div className="form-actions"><Button type="submit" disabled={!canSubmit}>Импортировать переписку</Button></div>
+      <div className="form-actions"><Button type="submit" disabled={!canSubmit}>{trip ? "Добавить сообщения" : "Импортировать переписку"}</Button></div>
     </form>
   </Details>
 }
@@ -132,7 +137,12 @@ function ConversationPanel({ conversation, provider, proposal, back }: {
     onError: () => { void cache.invalidateQueries({ queryKey: ["workspace"] }) },
   })
   const messages = detail.data?.messages ?? [{ text: conversation.message, author: conversation.client, date: null }]
-  const canAnalyze = Boolean(detail.data?.editable && !detail.data.confirmed)
+  const pendingStart = detail.data?.pending_start
+  const newMessage = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (pendingStart != null) newMessage.current?.scrollIntoView({ block: "nearest" })
+  }, [pendingStart])
+  const canAnalyze = Boolean(detail.data?.editable && !detail.data.confirmed && pendingStart == null)
   const related = detail.data?.request_id
   const resume = ["Туры подобраны", "Готова к подбору"].includes(conversation.status)
   const showPdf = conversation.status === "КП сформировано" && proposal
@@ -147,10 +157,11 @@ function ConversationPanel({ conversation, provider, proposal, back }: {
     {detail.isPending ? <Loading label="Загружаем переписку" /> : detail.isError
       ? <ErrorState retry={() => void detail.refetch()} message="Не удалось загрузить переписку." />
       : <div className="chat-log">
-        {messages.map((message, index) => <article
+        {messages.map((message, index) => <article ref={index === pendingStart ? newMessage : undefined}
           className={(message.role ? message.role === "менеджер"
             : message.author === conversation.owner || message.author?.toLowerCase() === "менеджер")
               ? "message-bubble outgoing" : "message-bubble"} key={index}>
+          {index === pendingStart && <small className="follow-marker">Новые сообщения</small>}
           <div className="message-meta"><strong>{message.author ?? "Переписка"}</strong>
             {message.date && <time dateTime={message.date}>{message.date.replace("T", " ").slice(0, 16)}</time>}</div>
           <p>{message.text}</p>

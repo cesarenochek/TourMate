@@ -23,7 +23,7 @@ export function StatusBadge({ status }: { status: Status }) {
 }
 
 export function PageTitle({ title, summary, actions, back }: {
-  title: string; summary?: string; actions?: ReactNode; back?: ReactNode
+  title: ReactNode; summary?: string; actions?: ReactNode; back?: ReactNode
 }) {
   return <div className="page-title"><div className="page-intro">{back}<h1>{title}</h1>
     {summary && <p>{summary}</p>}</div>{actions && <div className="page-actions">{actions}</div>}</div>

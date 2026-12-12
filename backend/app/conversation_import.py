@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .models import Conversation, User
-from .travel_schema import ConversationImport
+from .travel_schema import ConversationImport, MAX_IMPORT_LENGTH
 from .usage import current_date, insert_ignoring_conflicts
 
 
@@ -36,11 +36,11 @@ TIME_PREFIX = re.compile(r"^\[((?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?)\]\s*")
 ROLE_SUFFIX = re.compile(r"\((клиент|менеджер)\)$", re.I)
 
 
-def split_transcript(content: str, client: str, manager: str) -> list[dict]:
+def split_transcript(content: str, client: str, manager: str, known_roles: dict | None = None) -> list[dict]:
     """Keep clock-only timestamps and carry explicit speaker roles across TXT messages."""
     speakers = {client.casefold(), manager.casefold(), "менеджер", "клиент",
                 " ".join(reversed(client.casefold().split()))}
-    roles = {}
+    roles = dict(known_roles or {})
     messages = []
     for line in content.lstrip("\ufeff").splitlines():
         stripped = line.strip()
@@ -70,6 +70,39 @@ def read_messages(item: Conversation, manager: str) -> list[dict]:
     if len(messages) == 1 and not messages[0].get("author") and not messages[0].get("date"):
         return split_transcript(messages[0]["text"].strip(), item.client, manager)
     return messages
+
+
+def extend_transcript(item: Conversation, manager: str, payload: ConversationImport) -> list[dict]:
+    previous = read_messages(item, manager)
+    if payload.client != item.client:
+        raise ValueError("Клиент переписки не совпадает с заявкой.")
+    if payload.source == "Telegram":
+        _, incoming = parse_import(payload, manager)
+    else:
+        roles = {m["author"].casefold(): m["role"] for m in previous if m.get("role") and m.get("author")}
+        incoming = split_transcript(payload.content, item.client, manager, roles)
+
+    # A chat export can include the entire prior history or just its last few messages.
+    # Compare contiguous runs, keeping repetitions within the new conversation intact.
+    def signature(message):
+        return (message.get("author"), message.get("date"), message["text"])
+
+    old = [signature(m) for m in previous]
+    new = [signature(m) for m in incoming]
+    overlap = 0
+    for i, row in enumerate(old):
+        if row != new[0]:
+            continue
+        size = min(len(old) - i, len(new))
+        if old[i:i + size] == new[:size]:
+            overlap = size
+            break
+    if overlap == len(new):
+        raise ValueError("Эти сообщения уже есть в диалоге.")
+    combined = previous + incoming[overlap:]
+    if sum(len(row["text"]) for row in combined) > MAX_IMPORT_LENGTH:
+        raise ValueError("Вся переписка должна быть не длиннее 60 000 символов.")
+    return combined
 
 
 def save_import(session: Session, user: User, payload: ConversationImport) -> str:

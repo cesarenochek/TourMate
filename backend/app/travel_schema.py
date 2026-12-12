@@ -68,6 +68,7 @@ class TripFields(BaseModel):
 
 
 class Analysis(TripFields):
+    changed_fields: Annotated[list[MissingField], Field(max_length=22)] = Field(default_factory=list)
     missing_fields: Annotated[list[MissingField], Field(max_length=22)]
     questions: Annotated[list[ShortText], Field(max_length=12)]
 
@@ -85,6 +86,10 @@ class ConversationImport(BaseModel):
         if self.source != "Telegram" and not self.client:
             raise ValueError("Введите имя клиента.")
         return self
+
+
+class FollowUp(ConversationImport):
+    revision: int = Field(ge=1)
 
 
 class ConfirmRequest(BaseModel):

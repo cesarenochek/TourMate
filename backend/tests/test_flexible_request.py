@@ -98,5 +98,5 @@ def test_range_search_includes_alternatives_and_respects_both_bounds():
     assert not catalog.search(fields.model_copy(update={"budget_max": 190000}))
     with pytest.raises(ValidationError):
         draft(duration=8, duration_max=7)
-    spring = draft(date_from="2027-03-01", date_to="2027-03-31")
+    spring = draft(date_from="2027-03-01", date_to="2027-03-06")
     assert "нет туров на этот период" in catalog.empty_reason(spring)

@@ -45,7 +45,11 @@ def test_manager_starts_with_three_unprocessed_conversations(client, database_ur
     assert workspace["quota"]["ai_used"] == workspace["quota"]["pdf_used"] == 0
     key = next(item["id"] for item in dialogs if item["client"] == "Сильнова Надежда")
     messages = client.get(f"/api/conversations/{key}").json()["messages"]
-    assert [message["author"] for message in messages] == ["Сильнова Надежда", "Юлий Колчанов", "Сильнова Надежда"]
+    assert {message["author"] for message in messages} == {"Сильнова Надежда", "Юлий Колчанов"}
+    for dialog in dialogs:
+        history = client.get("/api/conversations/" + dialog["id"]).json()["messages"]
+        assert len(history) >= 20 and all(row["date"] for row in history)
+        assert history[0]["author"] == dialog["client"]
     engine = make_engine(database_url)
     with Session(engine) as session:
         manager = session.get(User, 1)

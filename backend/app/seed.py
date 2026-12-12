@@ -1,13 +1,15 @@
+import argparse
 from pathlib import Path
 
 from pwdlib import PasswordHash
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import Settings
-from .conversation_import import save_import
+from .conversation_import import TIME_PREFIX, save_import
 from .db import make_engine
 from .travel_schema import ConversationImport
-from .models import Agency, User
+from .models import Agency, Conversation, TravelRequest, User
 
 DEMO_PASSWORD = "TourmateDemo!"
 DEMO_MANAGER_ID = 1
@@ -16,7 +18,23 @@ LEGACY_DEMO_IDS = {2, 3, 4}
 MATERIALS = Path(__file__).resolve().parents[1] / "tests" / "materials"
 
 
-def seed_demo(session: Session, *, seed_conversations: bool = True):
+def reset_conversations(session: Session, user: User):
+    """Clear demo chat text only. Keep the parent row needed by existing requests and PDFs."""
+    rows = session.execute(select(Conversation, TravelRequest).outerjoin(TravelRequest)
+                           .where(Conversation.owner_id == user.id)).all()
+    for conversation, trip in rows:
+        if trip is None:
+            session.delete(conversation)
+        else:
+            conversation.messages = []
+            conversation.import_key = None
+            if trip.pending_update:
+                trip.pending_update = None
+                trip.revision += 1
+    session.flush()
+
+
+def seed_demo(session: Session, *, seed_conversations: bool = True, reset: bool = False):
     agency = session.get(Agency, 1)
     if agency is None:
         session.add(Agency(id=1, name="НИУ ВШЭ - Travel", email="hello@hse.travel", phone=""))
@@ -37,17 +55,23 @@ def seed_demo(session: Session, *, seed_conversations: bool = True):
         user.email = DEMO_EMAIL
         user.role = "manager"
         user.plan = "Pro"
+    if reset and user.is_demo and user.agency_id == 1:
+        reset_conversations(session, user)
     if seed_conversations and user.is_demo and user.agency_id == 1:
         session.flush()
         for filename in ("incomplete.txt", "changed.txt", "full.txt"):
             content = (MATERIALS / filename).read_text(encoding="utf-8")
-            client = content.partition(":")[0].strip()
+            client = TIME_PREFIX.sub("", content).partition(":")[0].strip()
             save_import(session, user, ConversationImport(client=client, source="TXT", content=content))
     session.commit()
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--reset-conversations", action="store_true",
+                        help="Удалить сообщения демоаккаунта и заново загрузить включённые примеры.")
+    args = parser.parse_args()
     settings = Settings.from_env()
     if settings.demo_mode:
         with Session(make_engine(settings.database_url)) as session:
-            seed_demo(session, seed_conversations=settings.seed_conversations)
+            seed_demo(session, seed_conversations=settings.seed_conversations, reset=args.reset_conversations)

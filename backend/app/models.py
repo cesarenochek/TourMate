@@ -61,6 +61,7 @@ class TravelRequest(Base):
     conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), unique=True)
     fields: Mapped[dict] = mapped_column(JSON)
     ai_fields: Mapped[dict | None] = mapped_column(JSON)
+    pending_update: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     missing_fields: Mapped[list] = mapped_column(JSON)
     questions: Mapped[list] = mapped_column(JSON)
     provider: Mapped[str] = mapped_column(String(16))

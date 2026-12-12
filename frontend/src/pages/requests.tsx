@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, ClipboardList, FileText, MapPin, MessageSquare, Plus, Search, Sparkles } from "lucide-react"
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom"
@@ -11,6 +11,8 @@ import { ProposalEditor, type GeneratedProposal } from "./proposals"
 import { TourSearch } from "./tours"
 
 const labels = {
+  budget_note: "Комментарий к бюджету", hotel_category: "Категория отеля", restrictions: "Условия для проверки",
+  alternative_destinations: "Другие направления", required_features: "Обязательные условия", preferred_features: "Пожелания",
   destination: "Направление", departure_city: "Город вылета", date_from: "Дата начала",
   date_to: "Дата окончания", duration: "Ночей", adults: "Взрослых", children: "Возраст детей",
   duration_max: "Ночей до", period_note: "Ориентир по датам",
@@ -59,7 +61,7 @@ export function Requests({ data }: { data: Workspace }) {
       {visible.length ? <table className="responsive-table">
         <thead><tr><th>Клиент</th><th>Направление</th><th>Бюджет</th><th>Статус</th><th className="desktop-cell">Дата</th></tr></thead>
         <tbody>{visible.map((item, index) => <tr key={item.id}>
-          <td className="table-main"><Link className="table-client" to={`/requests/${item.id}`}><Avatar name={item.client} tone={index} /><b>{item.client}</b></Link></td>
+          <td className="table-main"><Link className="table-client" to={`/requests/${item.id}`}><Avatar name={item.client} tone={index} /><span className="request-client">{item.client}</span></Link></td>
           <td data-label="Направление">{item.destination || "Уточняется"}</td><td data-label="Бюджет">{displayBudget(item)}</td>
           <td className="table-status"><StatusBadge status={item.status} /></td>
           <td className="desktop-cell">{shortDate(item.date)}</td>
@@ -97,13 +99,45 @@ function storeDraft(key: string, revision: number, value: unknown) {
   }
 }
 
-function TripFieldsForm({ info, toursAvailable, saved, searching }: {
-  info: TripDetail; toursAvailable: boolean; saved: (findTours: boolean) => Promise<void>; searching: boolean
+function showChange(key: keyof TripFields, value: TripFields[keyof TripFields]) {
+  if (value == null) return "Не указано"
+  if (Array.isArray(value)) return value.length ? value.map(item => item ?? "?").join(", ") : "Нет"
+  if (typeof value === "number") return formatNumber(value)
+  return key.startsWith("date_") ? value.split("-").reverse().join(".") : value
+}
+
+function TripFieldsForm({ info, toursAvailable, saved, searching, aiAvailable }: {
+  info: TripDetail; toursAvailable: boolean; saved: (findTours: boolean) => Promise<void>; searching: boolean; aiAvailable: boolean
 }) {
   const storageKey = "tourmate-draft:fields:" + info.id
   const [draft] = useState(() => readDraft<{ fields: TripFields; children: string }>(storageKey, info.revision))
   const [fields, setFields] = useState(draft?.fields ?? info.fields)
   const [children, setChildren] = useState(draft?.children ?? agesText(info.fields.children))
+  const [adding, setAdding] = useState(false)
+  const pending = info.pending_update
+  const changes = pending?.changes
+  const keys = Object.keys(changes ?? {}) as (keyof TripFields)[]
+  const questions = pending?.questions ?? (pending ? [] : info.questions)
+  const retryKey = useRef<string | null>(null)
+  const analyze = useMutation({
+    mutationFn: () => {
+      retryKey.current ??= crypto.randomUUID()
+      return api(`/conversations/${info.conversation_id}/analyze?follow_up_revision=${info.revision}`, {
+        method: "POST", headers: { "Idempotency-Key": retryKey.current },
+      })
+    },
+    onSuccess: () => saved(false),
+  })
+
+  function applyChanges(patch: Partial<TripFields>) {
+    setFields(previous => ({ ...previous, ...patch }))
+    if (patch.children !== undefined) setChildren(agesText(patch.children))
+  }
+
+  function matches(key: keyof TripFields, value: TripFields[keyof TripFields] | undefined) {
+    return key === "children" ? agesText(value as TripFields["children"]) === children
+      : JSON.stringify(fields[key] ?? null) === JSON.stringify(value ?? null)
+  }
   const dirty = JSON.stringify(fields) !== JSON.stringify(info.fields) || children !== agesText(info.fields.children)
   useEffect(() => {
     storeDraft(storageKey, info.revision, dirty && info.editable ? { fields, children } : null)
@@ -112,8 +146,8 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
   function fieldLabel(key: keyof TripFields, title: string) {
     const original = info.ai_fields
     if (!original) return title
-    const edited = key === "children" ? agesText(original.children) !== children
-      : JSON.stringify(fields[key] ?? null) !== JSON.stringify(original[key] ?? null)
+    if (changes && key in changes && matches(key, changes[key])) return <span className="field-caption">{title}<small>Из переписки</small></span>
+    const edited = !matches(key, original[key])
     return <span className="field-caption">{title}{edited && <small>Вручную</small>}</span>
   }
   const [error, setError] = useState("")
@@ -123,7 +157,7 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
         alternative_destinations: fields.alternative_destinations?.map((value) => value.trim()).filter(Boolean) ?? null,
         restrictions: fields.restrictions?.map((value) => value.trim()).filter(Boolean) ?? null,
       }
-      if (info.confirmed && JSON.stringify(updated) === JSON.stringify(info.fields)) return Promise.resolve()
+      if (info.confirmed && !pending && JSON.stringify(updated) === JSON.stringify(info.fields)) return Promise.resolve()
       return api(`/requests/${info.id}`, json("PUT", { fields: updated, revision: info.revision }))
     },
     onSuccess: async (_, { findTours }) => {
@@ -131,11 +165,12 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
       await saved(findTours)
     },
   })
-  const locked = !info.editable || submit.isPending || searching
+  const locked = !info.editable || submit.isPending || searching || analyze.isPending
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (locked) return
+    if (pending && !dirty && !window.confirm("Завершить проверку без изменения параметров? Сообщения останутся в диалоге.")) return
     if (fields.duration_max != null && (!fields.duration || fields.duration_max < fields.duration)) {
       setError("Укажите число ночей от меньшего к большему. Для точного срока оставьте «Ночей до» пустым.")
       return
@@ -172,6 +207,25 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
     <form className="surface trip-editor" onSubmit={save}>
       <div className="trip-editor-title"><h2>Параметры поездки</h2><p>{info.editable ? "Проверьте данные из переписки. Исправленные поля отмечены «Вручную»." : "Карточка для просмотра."}</p></div>
       <fieldset className="trip-form" disabled={locked}>
+        {pending && <section className="follow-panel">
+          <h3><Sparkles size={16} />{changes ? "Что изменилось" : "Новые сообщения"}</h3>
+          {!changes ? <>
+            <p>{aiAvailable ? "Для сравнения в OpenAI отправятся новые сообщения и параметры заявки. Будет списана одна обработка. Можно внести правки вручную."
+              : "Обновите заявку вручную. Для автоматического сравнения подключите OpenAI."}</p>
+            {aiAvailable && <Button type="button" size="small" disabled={dirty} onClick={() => analyze.mutate()}>
+              {analyze.isPending ? "Сравниваем…" : "Сравнить с заявкой"}</Button>}
+            {analyze.error && <p className="form-error" role="alert">{analyze.error.message}</p>}
+          </> : keys.length ? <>
+            <p>Отметьте изменения, которые нужно перенести в карточку, затем сохраните заявку.</p>
+            {keys.map(key => <label key={key} className="follow-change">
+              <input type="checkbox" checked={matches(key, changes[key])} onChange={event =>
+                applyChanges({ [key]: event.target.checked ? changes[key] : info.fields[key] })} />
+              <span>{labels[key]}<span className="follow-values">{showChange(key, info.fields[key])} → <strong>{showChange(key, changes[key] ?? null)}</strong></span></span>
+            </label>)}
+            {keys.length > 1 && <button type="button" className="text-link" onClick={() => applyChanges(changes)}>Выбрать все изменения</button>}
+          </> : <p>Новых параметров не найдено. Проверьте переписку и сохраните заявку.</p>}
+          <Link className="text-link" to={`/conversations?open=${info.conversation_id}`}>К новым сообщениям <ArrowRight size={14} /></Link>
+        </section>}
         <section className="trip-section">
           <h3>Маршрут и даты</h3>
           <div className="form-grid">
@@ -256,15 +310,22 @@ function TripFieldsForm({ info, toursAvailable, saved, searching }: {
     <aside className="request-aside">
       <section className="surface panel request-source">
         <span className="compact-icon tone-blue"><MessageSquare size={18} /></span>
-        <h2>Источник заявки</h2><p>Данные перенесены из диалога с клиентом.</p>
-        <Link className="text-link" to={`/conversations?open=${info.conversation_id}`}>Открыть переписку <ArrowRight size={15} /></Link>
+        <h2>Переписка</h2>
+        {info.has_messages ? <Link className="text-link" to={`/conversations?open=${info.conversation_id}`}>Открыть переписку <ArrowRight size={15} /></Link>
+          : <p>История сообщений очищена.</p>}
+        {info.editable && <div className="follow-actions">
+          <Button size="small" variant="outline" type="button" disabled={locked || dirty}
+            onClick={() => setAdding(true)}><Plus size={16} />Дополнить переписку</Button>
+          {dirty && <span className="form-hint">Сначала сохраните правки.</span>}
+        </div>}
+        {adding && <ImportDialog trip={info} close={() => setAdding(false)} />}
       </section>
       {info.search_missing.length > 0 && <section className="surface panel request-questions">
         <h2>Для подбора нужны</h2><ul>{info.search_missing.map((item) => <li key={item}>{item}</li>)}</ul>
       </section>}
-      {info.questions.length > 0 && <section className="surface panel request-questions">
-        <div className="question-title"><Sparkles size={17} /><h2>{info.confirmed ? "Вопросы из анализа" : "Что уточнить"}</h2></div>
-        <ul>{info.questions.map((question) => <li key={question}>{question}</li>)}</ul>
+      {questions.length > 0 && <section className="surface panel request-questions">
+        <div className="question-title"><Sparkles size={17} /><h2>{info.confirmed && !pending ? "Вопросы из анализа" : "Что уточнить"}</h2></div>
+        <ul>{questions.map((question) => <li key={question}>{question}</li>)}</ul>
       </section>}
     </aside>
   </div>
@@ -296,7 +357,7 @@ function RequestSteps({ info, data, profile }: { info: TripDetail; data: Workspa
   const [generated, setGenerated] = useState<GeneratedProposal | undefined>(draft?.generated)
   const canChoose = info.editable && Boolean(data.tours.length)
   const step = params.get("step")
-  const phase: Phase = !canChoose || !info.confirmed ? "details"
+  const phase: Phase = !canChoose || !info.confirmed || info.pending_update ? "details"
     : step === "proposal" && (selected.length || comment) ? "proposal"
     : step === "tours" || step === "proposal" ? "tours" : "details"
   const search = useQuery({
@@ -326,7 +387,8 @@ function RequestSteps({ info, data, profile }: { info: TripDetail; data: Workspa
     onSuccess: refresh,
   })
   const current = phases.findIndex((step) => step.id === phase)
-  const stageTitle = phase === "details" ? info.client : phase === "tours" ? "Подбор туров" : "Коммерческое предложение"
+  const stageTitle = phase === "details" ? <span className="request-client">{info.client}</span>
+    : phase === "tours" ? "Подбор туров" : "Коммерческое предложение"
 
   function go(next: Phase) {
     setParams(next === "details" ? {} : { step: next })
@@ -335,7 +397,7 @@ function RequestSteps({ info, data, profile }: { info: TripDetail; data: Workspa
 
   return <>
     <PageTitle title={stageTitle} back={<RequestBack />}
-      summary={phase === "details" ? info.closed ? "Заявка закрыта" : info.confirmed ? "Параметры сохранены" : "Черновик из переписки" : info.client}
+      summary={phase === "details" ? info.closed ? "Заявка закрыта" : info.pending_update ? "Проверьте дополнение к заявке" : info.confirmed ? "Параметры сохранены" : "Черновик из переписки" : info.client}
       actions={phase === "tours" ? <Button variant="outline" onClick={() => go("details")}><ArrowLeft size={16} />К параметрам</Button> : undefined} />
     {canChoose && <nav className="stage-nav" aria-label="Этапы заявки">
       {phases.map(({ id: step, label, icon: Icon }, index) => <div key={step}>
@@ -349,13 +411,13 @@ function RequestSteps({ info, data, profile }: { info: TripDetail; data: Workspa
     {phase !== "details" && search.error && <div className="form-error section-space" role="alert">
       {search.error.message} <Button variant="outline" onClick={() => go("details")}>Изменить параметры</Button>
     </div>}
-    {phase === "details" && <TripFieldsForm info={info} toursAvailable={canChoose} searching={closeRequest.isPending}
+    {phase === "details" && <TripFieldsForm info={info} toursAvailable={canChoose} aiAvailable={data.ai_provider === "openai"} searching={closeRequest.isPending}
       saved={async (findTours) => {
         await refresh()
         if (findTours && canChoose) go("tours")
       }} />}
     {phase === "details" && <div className="section-space toolbar">
-      {info.editable && <Button variant="ghost" disabled={closeRequest.isPending} onClick={() => { if (window.confirm("Закрыть заявку? После этого её можно будет только просматривать.")) closeRequest.mutate() }}>Закрыть заявку</Button>}
+      {info.editable && !info.pending_update && <Button variant="ghost" disabled={closeRequest.isPending} onClick={() => { if (window.confirm("Закрыть заявку? После этого её можно будет только просматривать.")) closeRequest.mutate() }}>Закрыть заявку</Button>}
       {data.proposals.filter((proposal) => proposal.request_id === id).map((proposal) =>
         <Link key={proposal.id} className="text-link" to={`/proposals?open=${proposal.id}`}>КП от {shortDate(proposal.date)}</Link>)}
       {closeRequest.error && <p className="form-error" role="alert">{closeRequest.error.message}</p>}

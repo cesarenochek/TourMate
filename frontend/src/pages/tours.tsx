@@ -140,7 +140,7 @@ export function TourSearch({ tours, fields, selection, emptyReason }: {
     </form>}
     <div className="tour-toolbar">
       <div aria-live="polite">{pending ? <Working>Подбираем подходящие варианты…</Working>
-        : <><h2>Найдено {results.length}</h2><p className="form-hint">Тестовый каталог · без бронирования</p></>}</div>
+        : <><h2>Найдено {results.length}</h2><p className="form-hint">Тестовый каталог · цены и места у операторов не проверяются</p></>}</div>
       <div className="toolbar">
         <select className="control" aria-label="Питание" value={meal} onChange={(event) => setMeal(event.target.value)}>
           <option value="">Любое питание</option>{meals.map((name) => <option key={name}>{name}</option>)}
@@ -179,7 +179,7 @@ export function TourSearch({ tours, fields, selection, emptyReason }: {
 }
 
 export function Tours({ data }: { data: Workspace }) {
-  return <><PageTitle title="Каталог туров" summary="Чтобы создать предложение, подберите туры из карточки заявки."
+  return <><PageTitle title="Каталог туров" summary="В каталог можно добавлять новые туры. Сейчас варианты готовятся вручную. В дальнейшем ИИ сможет составлять их из данных туроператоров для проверки менеджером."
     actions={<Button variant="outline" asChild><Link to="/requests">Заявки <ArrowRight size={16} /></Link></Button>} />
     <TourSearch tours={data.tours} /></>
 }

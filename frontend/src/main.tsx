@@ -3,10 +3,10 @@ import { createRoot } from "react-dom/client"
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom"
 import {
-  Building2, Info, ClipboardList, CreditCard, FileText, LayoutDashboard, LogOut, Menu, MessageSquare,
+  Building2, MapPin, ClipboardList, CreditCard, FileText, LayoutDashboard, LogOut, Menu, MessageSquare,
   PanelLeftClose, PanelLeftOpen, Settings as SettingsIcon, X,
 } from "lucide-react"
-import { Avatar, Brand, Details, ErrorState, Loading } from "@/components/common"
+import { Avatar, Brand, ErrorState, Loading } from "@/components/common"
 import { Button } from "@/components/ui/button"
 import { Dashboard } from "@/pages/dashboard"
 import { Login } from "@/pages/login"
@@ -26,6 +26,7 @@ const primary = [
   { to: "/", label: "Обзор", icon: LayoutDashboard },
   { to: "/conversations", label: "Диалоги", icon: MessageSquare },
   { to: "/requests", label: "Заявки", icon: ClipboardList },
+  { to: "/tours", label: "Каталог туров", icon: MapPin },
   { to: "/proposals", label: "Коммерческие предложения", icon: FileText },
 ]
 const agency = [
@@ -44,7 +45,6 @@ function readCollapsed() {
 function WorkspaceShell({ profile }: { profile: Profile }) {
   const { pathname } = useLocation()
   const queryClient = useQueryClient()
-  const [about, setAbout] = useState(false)
   const [menu, setMenu] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const data = useQuery({ queryKey: ["workspace", profile.id], queryFn: () => api<Workspace>("/workspace") })
@@ -63,7 +63,7 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
       queryClient.setQueryData(["me"], null)
     },
   })
-  const title = [...primary, ...agency, { to: "/tours", label: "Каталог туров" }, { to: "/profile", label: "Профиль" }, { to: "/plans/compare", label: "Сравнение тарифов" }]
+  const title = [...primary, ...agency, { to: "/profile", label: "Профиль" }, { to: "/plans/compare", label: "Сравнение тарифов" }]
     .find((item) => item.to === pathname)?.label ?? (pathname.startsWith("/requests/") ? "Заявка" : "Обзор")
 
   useEffect(() => { document.title = `${title} — TourMate` }, [title])
@@ -125,20 +125,8 @@ function WorkspaceShell({ profile }: { profile: Profile }) {
         </div>
         <div className="topbar-right">
           <span className="header-date">{today()}</span>
-          <button type="button" className="demo-info" aria-haspopup="dialog" onClick={() => setAbout(true)}>
-            <Info size={16} /><span>Демонстрационная версия</span>
-          </button>
         </div>
       </header>
-      {about && <Details title="Демонстрационная версия" close={() => setAbout(false)}>
-        <div className="demo-description">
-          <Brand />
-          <p>Вы в самостоятельном интерфейсе TourMate. Здесь можно разобрать переписку с помощью AI, проверить заявку и собрать PDF из предложений тестового каталога.</p>
-          <h3>Как это будет работать в вашей CRM</h3>
-          <p>Планируем подключить мессенджеры, почту и туристические агрегаторы. TourMate сможет получать обращения из этих каналов и передавать параметры поездки в CRM агентства. Менеджер сможет работать в привычной системе без ручного копирования данных.</p>
-          <Button onClick={() => setAbout(false)}>Вернуться к работе</Button>
-        </div>
-      </Details>}
       <main className="main-content">
         {data.isPending ? <Loading /> : data.isError ? <ErrorState retry={() => void data.refetch()} /> :
           <Routes>

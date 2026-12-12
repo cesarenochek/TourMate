@@ -13,10 +13,10 @@ from sqlalchemy.orm import Session, defer
 from .ai import AIProvider, AIUnavailable
 from .analysis_rules import reconcile_analysis
 from .catalog import catalog, missing_search
-from .conversation_import import read_messages, save_import
+from .conversation_import import extend_transcript, read_messages, save_import
 from .models import Agency, Conversation, Proposal, TravelRequest, User
 from .pdf import render_proposal
-from .travel_schema import ConfirmRequest, ConversationImport, ProposalCreate, TripFields
+from .travel_schema import ConfirmRequest, ConversationImport, FollowUp, ProposalCreate, TripFields
 from .usage import check_quota, current_date, debit, saved_operation
 
 logger = logging.getLogger("uvicorn.error.tourmate")
@@ -68,6 +68,7 @@ def request_details(item: TravelRequest, conversation: Conversation) -> dict:
     return {"id": item.id, "client": conversation.client, "conversation_id": conversation.id,
             "fields": fields.model_dump(mode="json"), "ai_fields": item.ai_fields, "missing_fields": item.missing_fields,
             "search_missing": missing_search(fields), "questions": item.questions,
+            "has_messages": bool(conversation.messages), "pending_update": item.pending_update,
             "provider": item.provider, "confirmed": item.confirmed, "revision": item.revision,
             "editable": not item.closed_at, "closed": bool(item.closed_at)}
 
@@ -75,6 +76,8 @@ def request_details(item: TravelRequest, conversation: Conversation) -> dict:
 def request_status(travel: TravelRequest, fields: TripFields, proposed: bool):
     if travel.closed_at:
         return "Закрыто"
+    if travel.pending_update:
+        return "На проверке"
     if proposed:
         return "КП сформировано"
     if missing_search(fields) or fields.restrictions or (not travel.confirmed and travel.questions):
@@ -106,8 +109,9 @@ def list_records(session: Session, user: User) -> tuple[list[dict], list[dict], 
         date = record_date(conversation.created_on, (travel.updated_at if travel else None) or conversation.created_at)
         common = dict(owner=user.name, client=conversation.client,
                       destination=fields.route_label if fields else None, source=conversation.source, date=date, status=status)
-        conversations.append(dict(**common, id=conversation.id, message=read_messages(conversation, user.name)[-1]["text"],
-                                  request_id=travel.id if travel else None))
+        if conversation.messages:
+            conversations.append(dict(**common, id=conversation.id, message=read_messages(conversation, user.name)[-1]["text"],
+                                      request_id=travel.id if travel else None))
         if travel and fields:
             requests.append(dict(**common, id=travel.id, conversation_id=conversation.id, adults=fields.adults,
                                  children=len(fields.children) if fields.children is not None else None,
@@ -123,7 +127,7 @@ def list_records(session: Session, user: User) -> tuple[list[dict], list[dict], 
 
 
 def search_prerequisites(item: TravelRequest):
-    if item.closed_at or not item.confirmed:
+    if item.closed_at or not item.confirmed or item.pending_update:
         raise HTTPException(409, "Сохраните параметры заявки перед подбором.")
     fields = TripFields.model_validate(item.fields)
     missing = missing_search(fields)
@@ -160,13 +164,32 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
         item = find_conversation(session, user, key)
         trip = session.scalar(select(TravelRequest).where(TravelRequest.conversation_id == item.id))
         return {"messages": read_messages(item, user.name), "request_id": trip.id if trip else None,
+                "pending_start": trip.pending_update["start"] if trip and trip.pending_update else None,
                 "editable": not (trip and trip.closed_at), "confirmed": bool(trip and trip.confirmed)}
+
+    @router.post("/requests/{key}/messages")
+    def append_messages(key: str, payload: FollowUp, user: User = Depends(current_user), session: Session = Depends(db)):
+        trip, item = find_request(session, user, key)
+        if trip.closed_at or trip.revision != payload.revision:
+            raise HTTPException(409, "Заявка закрыта или изменилась. Откройте её снова.")
+        try:
+            messages = extend_transcript(item, user.name, payload)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        start = trip.pending_update["start"] if trip.pending_update else len(read_messages(item, user.name))
+        update_revision(session, key, payload.revision, revision=payload.revision + 1,
+                        pending_update={"start": start}, updated_at=stamp(), searched_at=None)
+        item.messages = messages
+        session.commit()
+        return {"id": key}
 
     @router.post("/conversations/{key}/analyze")
     def analyze_conversation(key: str, retry_key: UUID | None = Header(default=None, alias="Idempotency-Key"),
+                             follow_up_revision: int | None = None,
                              user: User = Depends(current_user), session: Session = Depends(db)):
         item = find_conversation(session, user, key)
-        op_id, digest = operation_id(user, "ai", retry_key), fingerprint(key)
+        op_id = operation_id(user, "ai", retry_key)
+        digest = fingerprint(key if follow_up_revision is None else [key, follow_up_revision])
         replay = saved_operation(session, op_id, digest)
         if replay:
             return replay_analysis(session, key, replay)
@@ -174,13 +197,22 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
             raise HTTPException(503, "Добавьте API-ключ OpenAI в настройках запуска, чтобы анализировать переписки.")
         check_quota(session, user, "ai")
         existing = session.scalar(select(TravelRequest).where(TravelRequest.conversation_id == key))
-        if existing and (existing.confirmed or existing.closed_at):
+        pending = existing.pending_update if existing else None
+        if follow_up_revision is not None and (not pending or existing.revision != follow_up_revision):
+            raise HTTPException(409, "Откройте актуальную версию заявки.")
+        if pending and (follow_up_revision is None or "changes" in pending):
+            raise HTTPException(409, "Проверьте дополнение в карточке заявки.")
+        if not item.messages or (existing and (existing.closed_at or (existing.confirmed and not pending))):
             raise HTTPException(409, "Заявка уже сохранена. Измените параметры в карточке.")
         revision = existing.revision if existing else None
         record_id = existing.id if existing else str(uuid4())
         client = item.client
         messages = read_messages(item, user.name)
-        text = json.dumps({"client": client, "manager": user.name, "messages": messages}, ensure_ascii=False)
+        context = {"client": client, "manager": user.name}
+        if pending:
+            messages = messages[pending["start"]:]
+            context["current_fields"] = TripFields.model_validate(existing.fields).model_dump(mode="json")
+        text = json.dumps({**context, "messages": messages}, ensure_ascii=False)
         session.rollback()
         started = perf_counter()
         try:
@@ -191,7 +223,14 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
         replay = debit(session, user, "ai", record_id, op_id, digest, duration)
         if replay:
             return replay_analysis(session, key, replay)
-        fields = result.model_dump(mode="json", exclude={"missing_fields", "questions"})
+        fields = result.model_dump(mode="json", include=set(TripFields.model_fields))
+        if pending:
+            changes = {name: fields[name] for name in result.changed_fields
+                       if fields[name] != context["current_fields"][name]}
+            update_revision(session, record_id, revision, revision=revision + 1, updated_at=stamp(),
+                            pending_update={**pending, "changes": changes, "questions": result.questions})
+            session.commit()
+            return {"id": record_id, "provider": ai.name}
         values = dict(fields=fields, ai_fields=fields,
                       missing_fields=result.missing_fields, questions=result.questions, provider=ai.name,
                       updated_at=stamp())
@@ -216,7 +255,14 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
         fields = payload.fields.model_dump(mode="json")
         before = TripFields.model_validate(item.fields).model_dump(mode="json")
         updates = sum(before[field] != value for field, value in fields.items())
+        provenance = {}
+        if item.pending_update:
+            proposed = item.pending_update.get("changes", {})
+            accepted = {field: value for field, value in proposed.items() if fields[field] == value}
+            provenance = {"ai_fields": {**(item.ai_fields or before), **accepted},
+                          "questions": item.pending_update.get("questions", [])}
         update_revision(session, key, payload.revision, fields=fields,
+                        pending_update=None, **provenance,
                         missing_fields=[name for name, value in fields.items() if value is None],
                         confirmed=True, searched_at=None, updated_at=stamp(), revision=payload.revision + 1)
         session.commit()
@@ -240,6 +286,8 @@ def create_workflow_router(db, current_user, ai: AIProvider) -> APIRouter:
     def close_request(key: str, user: User = Depends(current_user), session: Session = Depends(db)):
         item, _ = find_request(session, user, key)
         if not item.closed_at:
+            if item.pending_update:
+                raise HTTPException(409, "Сначала проверьте новые сообщения и сохраните заявку.")
             now = stamp()
             update_revision(session, key, item.revision, revision=item.revision + 1, closed_at=now, updated_at=now)
             session.commit()

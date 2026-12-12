@@ -64,6 +64,8 @@ export function Settings({ profile, provider, showProfile = false }: { profile: 
     {!showProfile && <section className="surface panel section-space settings-panel">
       <h2>Анализ переписок</h2>
       <p className="form-hint">{provider === "openai" ? "Выбран OpenAI. Для проверки запустите анализ импортированного диалога." : "Для анализа задайте OPENAI_API_KEY на сервере и перезапустите приложение."}</p>
+      <h2 className="section-space">Интеграции</h2>
+      <p className="form-hint">Сейчас заявки ведутся в TourMate. Планируем получать переписки из мессенджеров и почты, передавать данные в CRM агентства и подключить поиск у туроператоров.</p>
     </section>}
   </>
 }

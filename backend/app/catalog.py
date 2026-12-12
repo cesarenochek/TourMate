@@ -1,30 +1,83 @@
 """Тестовые предложения с явными датами, ценами и характеристиками."""
 
-from .travel_schema import TripFields
+from dataclasses import dataclass
+from datetime import date, timedelta
 
+from .travel_schema import Feature, TripFields
+
+
+@dataclass(frozen=True)
+class Hotel:
+    country: str
+    resort: str
+    name: str
+    stars: int
+    photo: str
+    features: tuple[Feature, ...]
+    description: str
+
+    def tour(self, key: int, departure: str, start: str, nights: int, capacity: int, price: int,
+             meal: str = "Всё включено") -> dict:
+        end = date.fromisoformat(start) + timedelta(days=nights)
+        return dict(id=key, departure_city=departure, features=list(self.features), country=self.country,
+                    resort=self.resort, hotel=self.name, stars=self.stars, photo=self.photo,
+                    description=self.description, nights=nights, meal=meal, price=price,
+                    date_from=start, date_to=end.isoformat(), capacity=capacity)
+
+
+pine = Hotel("Турция", "Белек", "Pine Bay Resort", 5, "pine-bay.webp",
+             ("пляж рядом", "бассейн", "детский клуб"), "Семейный отель у пляжа с бассейном и детским клубом.")
+dune = Hotel("ОАЭ", "Дубай", "Dune & Marina", 4, "dune-marina.webp",
+             ("пляж рядом", "бассейн"), "Отель у набережной с бассейном и удобным доступом к пляжу.")
+lagoon = Hotel("Мальдивы", "Северный Мале", "Lagoon House", 5, "lagoon-house.webp",
+               ("пляж рядом", "трансфер"), "Виллы у лагуны, риф для снорклинга и трансфер на катере.")
+coral = Hotel("Египет", "Шарм-эш-Шейх", "Coral Sand", 4, "coral-sand.webp",
+              ("пляж рядом", "бассейн", "пологий вход"), "Курорт с пологим входом в море и отдельной зоной для детей.")
+azure = Hotel("Турция", "Сиде", "Azure Dunes", 5, "azure-dunes.webp",
+              ("пляж рядом", "бассейн", "детский бассейн"), "Курорт на берегу с тихим семейным бассейном, садом и песчаным пляжем.")
+palm = Hotel("Египет", "Хургада", "Palm Cove", 5, "azure-dunes.webp",
+             ("пляж рядом", "бассейн", "детский клуб", "пологий вход", "детский бассейн", "трансфер"),
+             "Песчаная бухта с пологим входом. Есть мини-клуб и горки в детском бассейне.")
+shore = Hotel("ОАЭ", "Рас-эль-Хайма", "Amber Shore", 5, "coral-sand.webp",
+              ("пляж рядом", "бассейн", "пологий вход", "детский клуб", "трансфер"),
+              "Семейные номера, песчаный пляж с пологим входом и детский клуб с мастерскими.")
+garden = Hotel("Турция", "Кемер", "Citrus Garden", 4, "pine-bay.webp",
+               ("бассейн", "трансфер"), "Небольшой отель в апельсиновой роще с бассейном и шаттлом на пляж.")
+island = Hotel("Таиланд", "Пхукет", "Andaman Breeze", 4, "pine-bay.webp",
+               ("пляж рядом", "бассейн", "трансфер"), "Бунгало в тропическом саду рядом с пляжем Ката.")
+bay = Hotel("Вьетнам", "Нячанг", "Lotus Bay", 5, "dune-marina.webp",
+            ("пляж рядом", "бассейн", "детский клуб"), "Номера с видом на залив, рядом набережная и кафе.")
+reef = Hotel("Мальдивы", "Ари", "Reef Terrace", 5, "lagoon-house.webp",
+             ("пляж рядом", "бассейн", "трансфер"), "Виллы на берегу, дайвинг-центр и трансфер на гидросамолёте.")
+
+# Отель, ID предложения, город, дата вылета, ночи, вместимость, цена за тур в рублях, питание.
 TOURS = (
-    {"id": 301, "departure_city": "Москва", "features": ["пляж рядом", "бассейн", "детский клуб"], "country": "Турция", "resort": "Белек", "hotel": "Pine Bay Resort",
-     "stars": 5, "nights": 7, "meal": "Всё включено", "price": 186000,
-     "date_from": "2027-06-15", "date_to": "2027-06-22", "capacity": 4, "photo": "pine-bay.webp",
-     "description": "Семейный отель у пляжа с бассейном и детским клубом."},
-    {"id": 302, "departure_city": "Москва", "features": ["пляж рядом", "бассейн"], "country": "ОАЭ", "resort": "Дубай", "hotel": "Dune & Marina",
-     "stars": 4, "nights": 7, "meal": "Завтрак", "price": 198000,
-     "date_from": "2027-07-07", "date_to": "2027-07-14", "capacity": 3, "photo": "dune-marina.webp",
-     "description": "Отель у набережной с бассейном и удобным доступом к пляжу."},
-    {"id": 303, "departure_city": "Москва", "features": ["пляж рядом", "трансфер"], "country": "Мальдивы", "resort": "Северный Мале", "hotel": "Lagoon House",
-     "stars": 5, "nights": 8, "meal": "Полупансион", "price": 395000,
-     "date_from": "2027-06-14", "date_to": "2027-06-22", "capacity": 2, "photo": "lagoon-house.webp",
-     "description": "Виллы у лагуны, риф для снорклинга и трансфер на катере."},
-    {"id": 304, "departure_city": "Санкт-Петербург", "features": ["пляж рядом", "бассейн", "пологий вход"], "country": "Египет", "resort": "Шарм-эш-Шейх", "hotel": "Coral Sand",
-     "stars": 4, "nights": 7, "meal": "Всё включено", "price": 162000,
-     "date_from": "2027-06-16", "date_to": "2027-06-23", "capacity": 4, "photo": "coral-sand.webp",
-     "description": "Курорт с пологим входом в море и отдельной зоной для детей."},
-    {"id": 305, "departure_city": "Москва", "features": ["пляж рядом", "бассейн", "детский бассейн"], "country": "Турция", "resort": "Сиде", "hotel": "Azure Dunes",
-     "stars": 5, "nights": 7, "meal": "Всё включено", "price": 209000,
-     "date_from": "2027-06-15", "date_to": "2027-06-22", "capacity": 4, "photo": "azure-dunes.webp",
-     "description": "Курорт на берегу с тихим семейным бассейном, садом и песчаным пляжем."},
+    pine.tour(301, "Москва", "2027-06-15", 7, 4, 186000),
+    dune.tour(302, "Москва", "2027-07-07", 7, 3, 198000, "Завтрак"),
+    lagoon.tour(303, "Москва", "2027-06-14", 8, 2, 395000, "Полупансион"),
+    coral.tour(304, "Санкт-Петербург", "2027-06-16", 7, 4, 162000),
+    azure.tour(305, "Москва", "2027-06-15", 7, 4, 209000),
+    garden.tour(306, "Москва", "2027-06-15", 7, 2, 158000),
+    palm.tour(307, "Москва", "2027-03-20", 7, 4, 243000),
+    coral.tour(308, "Москва", "2027-03-21", 8, 4, 216000),
+    shore.tour(309, "Москва", "2027-03-20", 7, 4, 279000, "Полупансион"),
+    shore.tour(310, "Москва", "2027-03-22", 9, 5, 328000),
+    palm.tour(311, "Москва", "2027-03-27", 10, 5, 299000),
+    coral.tour(312, "Москва", "2027-04-04", 7, 4, 192000),
+    shore.tour(313, "Москва", "2027-04-03", 8, 4, 291000),
+    pine.tour(314, "Санкт-Петербург", "2027-05-01", 10, 4, 221000),
+    azure.tour(315, "Казань", "2027-05-10", 7, 4, 182000),
+    garden.tour(316, "Екатеринбург", "2027-08-01", 10, 3, 173000),
+    dune.tour(317, "Казань", "2027-10-10", 7, 2, 151000, "Завтрак"),
+    lagoon.tour(318, "Москва", "2027-02-14", 8, 2, 403000, "Полупансион"),
+    reef.tour(319, "Москва", "2027-02-14", 9, 2, 462000),
+    island.tour(320, "Москва", "2027-01-15", 10, 3, 232000, "Завтрак"),
+    island.tour(321, "Новосибирск", "2027-02-10", 12, 4, 267000, "Завтрак"),
+    bay.tour(322, "Москва", "2027-03-01", 10, 4, 249000, "Полупансион"),
+    bay.tour(323, "Екатеринбург", "2027-04-15", 12, 3, 272000, "Завтрак"),
+    palm.tour(324, "Санкт-Петербург", "2027-10-25", 7, 4, 227000),
+    pine.tour(325, "Москва", "2027-09-10", 10, 4, 254000),
 )
-
 
 
 def normalize(value: str) -> str:
